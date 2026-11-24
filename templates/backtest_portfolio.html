@@ -323,7 +323,10 @@
             </div>
 {%- endmacro %}
 <body class="page" x-data="backtestPortfolio">
-  {% set nav_active = "/backtest-portfolio" %}{% include "_nav.html" %}
+  <div class="topbar">
+    <div class="brand"><span class="brand-pink">Pink</span><span class="brand-blue">Blue</span><span class="brand-labs">Labs</span></div>
+    {% set nav_active = "/backtest-portfolio" %}{% include "_nav.html" %}
+  </div>
 
   <div class="ob-body">
 

@@ -1257,8 +1257,8 @@ as a footnote). Code: `app/strategy_signal/` (`library.py`, `evaluate.py`,
 - **The topbar is the page's own markup around `_nav.html`** — the partial is
   the menus only. This page first shipped with the bare include (no brand,
   no grey bar); `check_nav` now fails any page without the Equities Live
-  block, with Backtest Portfolio, Equities Scan and Equities Wall listed as
-  known offenders (the list may only shrink).
+  block, with Equities Scan and Equities Wall listed as known offenders
+  (the list may only shrink; Backtest Portfolio got its topbar 2026-11-23).
 - **The panel opens on `editing`, never by nulling `draft`** — the Alpine
   teardown trap again (found by the browser gate: 13 TypeErrors on close).
   Selects whose options arrive by `x-for` after the model need `:selected`.

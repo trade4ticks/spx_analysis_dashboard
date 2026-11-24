@@ -163,7 +163,7 @@ def pages() -> list[tuple[str, str]]:
 # which is how Strategy Signal shipped (2026-09-26) with every other nav
 # check green. These pages had already done the same; they are listed so the
 # rule can hold for everything else, and the list may only shrink.
-TOPBAR_MISSING_KNOWN = {"backtest_portfolio.html", "equities_scan.html", "equities_wall.html"}
+TOPBAR_MISSING_KNOWN = {"equities_scan.html", "equities_wall.html"}
 _TOPBAR = re.compile(
     r'<div class="topbar">\s*<div class="brand">(?:(?!</div>).)*Pink(?:(?!</div>).)*Blue'
     r'(?:(?!</div>).)*Labs(?:(?!</div>).)*</div>\s*<nav class="topbar-nav">', re.S)
