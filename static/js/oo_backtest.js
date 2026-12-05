@@ -581,25 +581,59 @@ function obMeanEquity(cols, idx, figures) {
  *   figures   Map id -> {stats, calmar} for the variants with a trade in view
  *   x, y      parameter names (y '' for one row)
  * Returns {xs, ys, cells[row][col]} with per cell {variants, inView, n, wins,
- * avg, win, total, maxdd, calmar} (n 0 and the figures null when empty). */
+ * days, avg, win, total, maxdd, calmar} (n 0 and the figures null when empty).
+ * `days` is the DISTINCT entry dates of the cell's trades (the union of its
+ * variants' `dayBits`, obDayBits): variants of one sweep usually trade the
+ * same days, so n -- the pooled trades -- counts a day once per variant and
+ * is not independent evidence; null when the figures carry no dayBits. */
 function obParamGrid(variants, values, figures, x, y) {
   const xs = values[x] || [], ys = y ? (values[y] || []) : [null];
   const cells = ys.map(yv => xs.map(xv => {
     const vs = variants.filter(v => v.params[x] === xv && (!y || v.params[y] === yv));
     const fs = vs.map(v => figures.get(v.id)).filter(Boolean);
-    let n = 0, wins = 0, sum = 0;
+    let n = 0, wins = 0, sum = 0, bits = null;
     for (const f of fs) {
       n += f.stats.num_trades;
       wins += Math.round(f.stats.win_pct * f.stats.num_trades / 100);
       sum += f.stats.total_pnl;
+      if (f.dayBits) {
+        if (!bits) bits = new Uint32Array(f.dayBits.length);
+        for (let w = 0; w < bits.length; w++) bits[w] |= f.dayBits[w];
+      }
     }
     return { variants: vs.length, inView: fs.length, n, wins,
+             days: bits ? obPopcount(bits) : (fs.length ? null : 0),
              avg: n ? sum / n : null, win: n ? wins / n * 100 : null,
              total: fs.length ? obMeanOf(fs.map(f => f.stats.total_pnl)) : null,
              maxdd: fs.length ? obMeanOf(fs.map(f => f.stats.max_drawdown)) : null,
              calmar: fs.length ? obMeanOf(fs.map(f => f.calmar)) : null };
   }));
   return { xs, ys, cells };
+}
+
+/* Distinct entry dates as small integers, once per column set, so a grid
+ * cell's distinct days are an OR of per-variant bitsets (~70 words at 2,217
+ * dates) rather than a Set over every pooled trade. */
+function obDayIndex(cols) {
+  const d = cols.date_opened || [], map = new Map(), id = new Int32Array(d.length);
+  for (let i = 0; i < d.length; i++) {
+    const v = d[i];
+    if (!v) { id[i] = -1; continue; }
+    let k = map.get(v);
+    if (k === undefined) map.set(v, k = map.size);
+    id[i] = k;
+  }
+  return { id, words: Math.max(1, Math.ceil(map.size / 32)) };
+}
+function obDayBits(ix, rows) {
+  const b = new Uint32Array(ix.words);
+  for (const i of rows) { const k = ix.id[i]; if (k >= 0) b[k >>> 5] |= 1 << (k & 31); }
+  return b;
+}
+function obPopcount(b) {
+  let n = 0;
+  for (let w of b) { w = w - ((w >>> 1) & 0x55555555); w = (w & 0x33333333) + ((w >>> 2) & 0x33333333); n += (((w + (w >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; }
+  return n;
 }
 
 /* Every unordered pair of sweep parameters, in the sweep's own parameter
@@ -615,12 +649,21 @@ function obParamPairs(params) {
 /* Grid shading is MAGNITUDE: |value| against the largest |value| in the grid,
  * from the bars' floor up (a balanced sweep gives every cell the same trade
  * count, so opacity by n -- the first spec -- showed nothing). A cell holding
- * fewer than OB_GRID_THIN x the median cell's trades is THIN, marked by a
- * dashed outline: under a filter that thins some combinations much harder
- * than others, that is what makes it visible without hovering. */
+ * fewer than OB_GRID_THIN x the median cell's TRADES PER VARIANT (pooled
+ * trades / variants with trades) is THIN, marked by a dashed outline: under
+ * a filter that thins some combinations much harder than others, that is
+ * what makes it visible without hovering. Per variant, not pooled (changed
+ * 2026-12-05, the user's call): pooled, a cell backed by fewer variants --
+ * a combination built fewer times, e.g. a net delta reached by one (long,
+ * short) pair where its neighbours have two or three -- read as thin, which
+ * describes the sweep's design and nothing about the filters. */
 const OB_GRID_THIN = 0.5;
 function obGridAlpha(v, maxAbs) {
   return maxAbs > 0 ? OB_ALPHA_FLOOR + (1 - OB_ALPHA_FLOOR) * Math.abs(v) / maxAbs : OB_ALPHA_FLOOR;
+}
+/* A per-variant trade count: whole when it is, else one decimal; never abbreviated. */
+function obGridNum(v) {
+  return v === null || v === undefined ? '—' : v.toLocaleString(undefined, { maximumFractionDigits: 1 });
 }
 function obMedian(values) {
   const v = values.slice().sort((a, b) => a - b);
@@ -845,6 +888,7 @@ document.addEventListener('alpine:init', () => {
     // The parameter grid (P3): axes, metric, and the rendered cells; and the
     // per-parameter sections, registry-shaped, built once per sweep.
     gridMetric: 'avg',
+    gridOff: {},          // parameter -> true when unticked "in grids" (display only)
     // EVERY pair of parameters at once (2026-10-27; it was one pivot with
     // Across / Down selectors): [{ key, x, y, train, test, note }], test
     // only in Full view. See computeGrid.
@@ -1169,6 +1213,7 @@ document.addEventListener('alpine:init', () => {
         });
       }
       this.gridMetric = 'avg';
+      this.gridOff = {};
     },
 
     /* The parameter filters decide which variants exist; the selector chooses
@@ -1210,12 +1255,21 @@ document.addEventListener('alpine:init', () => {
     gridShown() { return !!this.sweep && this.variantSel === 'all' && this.sweep.params.length >= 2; },
     gridMetrics() { return OB_GRID_METRICS; },
     setGridMetric(k) { this.gridMetric = k; this.computeGrid(); },
+    /* The parameters that pair up into grids, in the sweep's order. */
+    gridParams() { return this.sweep ? this.sweep.params.filter(p => !this.gridOff[p]) : []; },
+    gridParamOn(p) { return !this.gridOff[p]; },
+    toggleGridParam(p) { this.gridOff = { ...this.gridOff, [p]: !this.gridOff[p] }; this.computeGrid(); },
+    gridTooFew() { return this.gridShown() && this.gridParams().length < 2; },
 
     computeGrid() {
       const sw = this.sweep;
       if (!this.gridShown()) { this.grids = []; return; }
+      const cols = OB_DATA.columns;
+      if (!OB_DATA.dayIndex || OB_DATA.dayIndex.cols !== cols) OB_DATA.dayIndex = { cols, ix: obDayIndex(cols) };
+      const dix = OB_DATA.dayIndex.ix;
       const figuresOf = per => new Map(per.map(f => {
-        if (f.calmar === undefined) f.calmar = obExtraStats(OB_DATA.columns, f.rows, f.stats, null, 0).calmar;
+        if (f.calmar === undefined) f.calmar = obExtraStats(cols, f.rows, f.stats, null, 0).calmar;
+        if (f.dayBits === undefined || f.dayIx !== dix) { f.dayBits = obDayBits(dix, f.rows); f.dayIx = dix; }
         return [f.id, f];
       }));
       // An axis lists only the TICKED values: filter pt to 75 and the grid
@@ -1231,7 +1285,11 @@ document.addEventListener('alpine:init', () => {
       // The per-variant figures are built ONCE per set; every pair only
       // regroups them (obParamGrid), which is cheap next to them.
       const figs = sets.map(figuresOf);
-      const pairs = obParamPairs(sw.params);
+      // Only the parameters ticked "in grids" pair up (the user's toggle,
+      // 2026-12-05 -- e.g. long and short delta, collinear with net delta,
+      // add three mostly-blank grids). An unticked parameter is still
+      // POOLED across, like any parameter off a grid's axes.
+      const pairs = obParamPairs(this.gridParams());
       const raw = pairs.map(([x, y]) => figs.map(f => obParamGrid(sw.variants, ticked, f, x, y)));
       const metric = OB_GRID_METRICS.find(m => m.key === this.gridMetric) || OB_GRID_METRICS[0];
       // ONE shading scale across EVERY grid and both periods: the same value
@@ -1246,37 +1304,52 @@ document.addEventListener('alpine:init', () => {
         const [tr, te] = raw[i].map(g => this.gridBuild(g, metric, maxAbs, x, y));
         const hidden = sw.params.filter(p => p !== x && p !== y);
         const none = [x, y].filter(p => !ticked[p].length);
-        const thin = b => `median ${b.median === null ? '—' : b.median.toLocaleString()} trades, ${b.thin} thin`;
+        const thin = b => `median ${b.median === null ? '—' : obGridNum(b.median)} trades per variant, ${b.thin} thin`;
+        // Never-run combinations are blank cells; this says how many cells
+        // are anything else, over the ticked values on the two axes.
+        const cells = raw[i][0].cells.flat();
+        const run = cells.filter(c => c.variants).length;
         const note = (none.length ? `no ${none.join(' or ')} value ticked · ` : '') +
           (hidden.length ? `each cell pools across ${hidden.map(p => `${p} (${ticked[p].length} value${ticked[p].length === 1 ? '' : 's'})`).join(', ')}`
                          : 'each cell is one variant') +
+          ` · ${run} of ${cells.length} combination${cells.length === 1 ? '' : 's'} run` +
           ` · ${te ? `train ${thin(tr)}; test ${thin(te)}` : thin(tr)}`;
         return { key: `${x}|${y}`, x, y, train: tr, test: te || null, note };
       });
     },
 
     gridBuild(g, metric, maxAbs, gx, gy) {
-      const median = obMedian(g.cells.flat().filter(c => c.n).map(c => c.n));
+      // THIN is per VARIANT (see OB_GRID_THIN): pooled trades / variants with trades.
+      const perVar = c => (c.n && c.inView ? c.n / c.inView : null);
+      const median = obMedian(g.cells.flat().map(perVar).filter(v => v !== null));
       const thinBelow = median === null ? 0 : median * OB_GRID_THIN;
       const lab = (k, v) => `${k}=${v}`;
+      // Under each cell: the variants behind it and their DISTINCT entry
+      // days -- not the pooled trades, which count a shared day once per
+      // variant (the user's call, 2026-12-05). The pooled count stays in the
+      // hover, named as pooled.
+      const sub = c => `${c.inView < c.variants ? `${c.inView} of ${c.variants}` : c.inView} variant${c.variants === 1 ? '' : 's'}` +
+                       (c.days === null ? '' : ` · ${c.days.toLocaleString()} day${c.days === 1 ? '' : 's'}`);
       const rows = g.cells.map((row, r) => row.map((c, k) => {
         const v = c[metric.key];
         const where = lab(gx, g.xs[k]) + ' · ' + lab(gy, g.ys[r]);
         if (!c.variants) return { text: '', sub: '', bg: 'transparent', title: `${where}: no variant has this combination`, empty: true };
         if (!c.n || v === null) {
-          return { text: '—', sub: c.n ? `${c.n.toLocaleString()} trades` : 'no trades', bg: 'transparent', empty: true,
+          return { text: '—', sub: c.n ? sub(c) : 'no trades', bg: 'transparent', empty: true,
                    title: `${where}: ${c.n ? 'no ' + metric.label + ' (no drawdown, or too short a span)' : 'no trades under the filters'}` };
         }
         const hue = metric.signed && v < 0 ? OB_PINK : OB_BLUE;
-        const thin = c.n < thinBelow;
+        const thin = perVar(c) < thinBelow;
         const f = OB_GRID_METRICS;
         const fig = (key, val) => (val === null ? '—' : f.find(m => m.key === key).fmt(val));
         return {
-          text: metric.fmt(v), sub: `${c.n.toLocaleString()} trades`, empty: false, thin,
+          text: metric.fmt(v), sub: sub(c), empty: false, thin,
           bg: obRgba(hue, obGridAlpha(v, maxAbs)),
-          title: (thin ? `THIN: under ${Math.round(OB_GRID_THIN * 100)}% of the median cell's ${median.toLocaleString()} trades. ` : '') +
-                 `${where}: ${c.inView} of ${c.variants} variant${c.variants === 1 ? '' : 's'} with trades, ` +
-                 `${c.n.toLocaleString()} trades · Avg ${fig('avg', c.avg)} · Total ${fig('total', c.total)} per variant · ` +
+          title: (thin ? `THIN: under ${Math.round(OB_GRID_THIN * 100)}% of the median cell's ${obGridNum(median)} trades per variant. ` : '') +
+                 `${where}: ${c.inView} of ${c.variants} variant${c.variants === 1 ? '' : 's'} with trades` +
+                 (c.days === null ? '' : `, ${c.days.toLocaleString()} distinct entry days`) +
+                 `, ${c.n.toLocaleString()} trades pooled (${obGridNum(perVar(c))} per variant) · ` +
+                 `Avg ${fig('avg', c.avg)} · Total ${fig('total', c.total)} per variant · ` +
                  `Win ${fig('win', c.win)} · Max DD ${fig('maxdd', c.maxdd)} · Calmar ${fig('calmar', c.calmar)}`,
         };
       }));
@@ -1301,13 +1374,16 @@ document.addEventListener('alpine:init', () => {
     /* Said under the grid: what a cell is when it holds several variants. */
     gridNote() {
       if (!this.sweep || !this.grids.length) return '';
-      return 'Every pair of parameters, one grid each; a cell pools every variant sharing its two values, across the ' +
-             'parameters not on its axes (said under each grid). Avg P/L, win rate and trade count pool the cell\'s ' +
-             'trades; total P/L, Max DD and Calmar are the mean of each variant\'s own figure. Shade: blue profit, pink ' +
+      return 'Every pair of the parameters ticked "in grids", one grid each; a cell pools every variant sharing its two ' +
+             'values, across the parameters not on its axes (said under each grid). Avg P/L, win rate and trade count ' +
+             'pool the cell\'s trades; total P/L, Max DD and Calmar are the mean of each variant\'s own figure. Under ' +
+             'each value: the variants with trades and their distinct entry days -- variants that trade the same days ' +
+             'repeat those days in the pooled count, so it is not independent evidence (it is in the hover). A blank ' +
+             'cell is a combination never run; "—" one run but emptied by the filters. Shade: blue profit, pink ' +
              'loss (win rate and count always blue), stronger the larger the value -- on ONE scale across every grid' +
              (this.grids.some(g => g.test) ? ' and both periods' : '') + ', so a grid that averages over more hidden ' +
              'variants looks paler: it carries less of the variation. Dashed outline: a THIN cell, under ' +
-             `${Math.round(OB_GRID_THIN * 100)}% of the median cell's trades in its OWN grid. ` +
+             `${Math.round(OB_GRID_THIN * 100)}% of the median cell's trades PER VARIANT in its OWN grid. ` +
              (this.grids.some(g => g.test) ? 'Full view: in each pair the left grid is the TRAIN trades, the right the ' +
                                              'TEST trades, cell for cell. ' : '') + 'All filters apply.';
     },

@@ -242,9 +242,18 @@ async def get_catalog(pool) -> dict:
 #                    cap, set so the worst case (100,000 bars, 400,000
 #                    trades) stays near 30 s here, ~55 s on the VPS, inside
 #                    the tunnel's 100 s.
+#                    RAISED to 600,000 (2026-12-05, the user's call) so a
+#                    216-variant sweep (478,768 trades, ~2,217 bars) can be
+#                    ranked at ALL and compared with one variant's ranking.
+#                    The ranking maths are untouched. At this sweep's bar
+#                    count the query is trivial and the stats ~18 s here;
+#                    the WORST case (100,000 bars AND 600,000 trades) is
+#                    now an estimated ~38 s here, ~65 s on the VPS --
+#                    measured parts (query, 22.3 s stats), never run end
+#                    to end, and closer to the 100 s than before.
 MAX_VALUE_BARS = 250_000
 MAX_RANK_BARS = 100_000
-MAX_RANK_TRADES = 400_000
+MAX_RANK_TRADES = 600_000
 
 
 def _too_many_bars(n: int, cap: int) -> ValueError:

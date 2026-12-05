@@ -91,6 +91,12 @@ docs — done. **The feature is complete.** Code: `app/oo_backtest/sweep.py`,
   JSONResponse). The page gzips each part before upload (~3.4 MB for 75;
   ~5 MB as MCP exports, which measure 15–20 s).
   `MAX_BATCH_BYTES` 300 MB uncompressed: ~5 MesoSim JSONs, not 75.
+  **`MAX_FILES` 400 is a BACKSTOP, not a measurement** (raised from 200,
+  2026-12-05, the user's call, for a 216-file sweep of ~2,200 rows each).
+  A load costs per ROW; the byte cap bounds rows but was sized for MesoSim
+  JSON and would admit ~1.3M CSV rows, far past anything driven in a
+  browser, so the count stays as a second guard. A constant, never a
+  setting (a setting is a second place a limit lives, tied to nothing).
 - **Settled with the user (2026-10-18) for P2/P3 — every stat that SCALES
   with the number of variants is the MEAN across the selected variants**:
   total P/L, Max DD, Calmar, avg annual P/L, ann ret %, peak deployed; and
@@ -158,8 +164,26 @@ docs — done. **The feature is complete.** Code: `app/oo_backtest/sweep.py`,
   in a balanced sweep every cell has the same count, so it showed nothing
   (the user's call, 2026-10-18: magnitude, grid only — the bar charts keep
   opacity by n). A THIN cell — under `OB_GRID_THIN` (50%) of the median
-  non-empty cell's trades — gets a dashed outline, never opacity (which now
-  means magnitude); the note gives the threshold, the median and the count.
+  non-empty cell's TRADES PER VARIANT (pooled ÷ variants with trades) —
+  gets a dashed outline, never opacity (which now means magnitude); the
+  note gives the threshold, the median and the count. **Per variant since
+  2026-12-05** (the user's call): pooled, a combination built fewer times
+  (the user's net-delta values come from 2, 2, 3, 2, 2, 1 (long, short)
+  pairs) read as thin — the sweep's design, nothing about the filters.
+  **Under each cell: the variants with trades and their DISTINCT entry
+  days**, not the pooled trades (variants trading the same days repeat
+  them; the pooled count is in the hover, named as pooled). Days are a
+  per-variant bitset over the column set's distinct dates
+  (`obDayIndex`/`obDayBits`), ORed per cell. **Each box's note says "N of M
+  combinations run"** over its ticked axis values; a never-run combination
+  is a BLANK cell ("no variant has this combination"), a run one the
+  filters emptied is "—". **"In grids" checkboxes** (one per parameter,
+  display only, reset per load) choose which parameters PAIR UP — collinear
+  ones (long / short / net delta) otherwise add mostly-blank grids; an
+  unticked parameter is still pooled across, and under two ticked the card
+  says so. No automatic skipping of sparse pairs, by decision (a threshold
+  would decide what the user sees). The "Trade count" grid METRIC is still
+  the pooled count.
   PARAMETER SECTIONS: each parameter is a
   per-trade column `param__<name>` (built once from the variant table on the
   full set) and a registry-shaped categorical entry (`paramRows`) drawn by
@@ -187,7 +211,12 @@ docs — done. **The feature is complete.** Code: `app/oo_backtest/sweep.py`,
   stats.py, the scale from the page's own cell colours, per-grid thin on a
   16-variant fixture where per-grid and global medians disagree, order
   stable; planted faults (per-grid normalisation, a missing pair, order
-  from the filter state, a global median) each fail it. It also found the
+  from the filter state, a global median) each fail it. Since 2026-12-05
+  also an UNBALANCED 10-variant fixture (long=1 built with four shorts,
+  long=2 with one): coverage notes, blank never-run cells, variants · days
+  under every cell, per-variant THIN where the pooled rule would flag, the
+  "in grids" toggle; planted pooled THIN, pooled trades under the cell, no
+  coverage note and an ignored toggle each fail it. It also found the
   sidebar filter cards' teardown trap (`catOf(m).options` read on a dying
   card when a sweep with other parameters loads) — guarded.
   **Header bands (2026-10-27, option 2 of `axis-labels-mock.html`):** a
@@ -307,8 +336,16 @@ docs — done. **The feature is complete.** Code: `app/oo_backtest/sweep.py`,
   83,000, ~630 MB at 100,000; the query is now CHUNKED
   (`QUERY_CHUNK_BARS` 2,000, `bars_matrix`) because fetched whole the driver
   held ~19 KB a bar of Python floats (424 MB at 22,000, ~1.6 GB at 86,000).
-  `MAX_RANK_TRADES` 400,000 — TIME: stats scale with trades, not bars
+  `MAX_RANK_TRADES` 600,000 — TIME: stats scale with trades, not bars
   (10.7 s at 300,000, 22.3 s at 600,000). Messages name what they count.
+  **Raised from 400,000 on 2026-12-05** (the user's call) to rank a
+  216-variant sweep (478,768 trades, ~2,217 bars) at ALL and compare its
+  top ten with ONE variant's — an experiment on whether pooling the same
+  days 216 times changes the order. **Do not change the ranking maths,
+  weighting or de-duplication for it**; the user will ask if they want a
+  change after seeing the result. The worst case (100,000 bars AND 600,000
+  trades) is now an estimated ~38 s here, ~65 s on the VPS, never run end
+  to end.
   Gate: `check_surface_sweep_scale` (check_oo_market_sql) posts the page's
   own obEntryBars output for 288,540 trades to both routes, compares with
   the per-trade form, and trips every cap.

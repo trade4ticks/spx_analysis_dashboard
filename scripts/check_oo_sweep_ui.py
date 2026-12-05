@@ -117,14 +117,17 @@ def figures(df: pd.DataFrame) -> dict:
     years = (closes.max() - closes.min()).days / 365.25
     dd = st["max_drawdown"]
     return {"n": len(df), "total": float(df["pnl"].sum()), "wins": int((df["pnl"] > 0).sum()), "dd": dd,
-            "calmar": (st["total_pnl"] / years) / abs(dd) if dd < 0 and years > 0 else None}
+            "calmar": (st["total_pnl"] / years) / abs(dd) if dd < 0 and years > 0 else None,
+            "days": set(df["date_opened"].dt.strftime("%Y-%m-%d"))}
 
 
 def cell(figs: list[dict]) -> dict:
     """A grid cell from its variants' figures, by the page's rule."""
     n = sum(f["n"] for f in figs)
     cal = [f["calmar"] for f in figs if f["calmar"] is not None]
-    return {"n": n, "avg": sum(f["total"] for f in figs) / n, "win": sum(f["wins"] for f in figs) / n * 100,
+    # k: variants with trades; days: their DISTINCT entry dates (what the
+    # cell shows under its value since 2026-12-05).
+    return {"n": n, "k": len(figs), "days": len(set().union(*(f["days"] for f in figs))), "avg": sum(f["total"] for f in figs) / n, "win": sum(f["wins"] for f in figs) / n * 100,
             "total": sum(f["total"] for f in figs) / len(figs), "maxdd": sum(f["dd"] for f in figs) / len(figs),
             "calmar": sum(cal) / len(cal) if cal else None}
 
@@ -147,19 +150,30 @@ def pair_cells(frames: dict, variants: list, params: list, frame_filter=None) ->
     return out
 
 
-def thin_cells(grids: dict) -> dict:
-    """Per grid, the cells under half that grid's OWN median trade count."""
+def thin_cells(grids: dict, per_variant: bool = True) -> dict:
+    """Per grid, the cells under half that grid's OWN median trades PER VARIANT
+    (pooled trades / variants with trades -- the rule since 2026-12-05);
+    per_variant=False is the old POOLED rule, kept to prove a fixture
+    separates the two."""
     import statistics
     out = {}
     for k, g in grids.items():
-        med = statistics.median([c["n"] for c in g.values() if c["n"]])
-        out[k] = sorted(key for key, c in g.items() if c["n"] and c["n"] < 0.5 * med)
+        v = {key: (c["n"] / c["k"] if per_variant else c["n"]) for key, c in g.items() if c["n"]}
+        med = statistics.median(v.values())
+        out[k] = sorted(key for key, x in v.items() if x < 0.5 * med)
     return out
 
 
 VARIANTSP = [(d, p, sl) for d in (30, 45) for p in (25, 50) for sl in (50, 100, 150, 200)]
 NAMESP = [f"pairs_dte{d}_pt{p}_sl{sl}.csv" for d, p, sl in VARIANTSP]
 NAMES1 = ["one_dte30.csv", "one_dte45.csv"]
+# UNBALANCED, the user's net-delta shape: long=1 is built with four shorts,
+# long=2 with one, so long x short has 5 of 8 combinations run, and long x pt
+# cells hold 4 variants against 1. Every variant 30 trades: per variant
+# nothing is thin; POOLED, the long=2 cells would be (30 against 75).
+COMBOSU = [(1, 2), (1, 3), (1, 4), (1, 5), (2, 3)]
+VARIANTSU = [(lo, sh, p) for lo, sh in COMBOSU for p in (25, 50)]
+NAMESU = [f"u_long{lo}_short{sh}_pt{p}.csv" for lo, sh, p in VARIANTSU]
 
 
 def payloads() -> tuple[dict, dict, dict, dict]:
@@ -229,22 +243,33 @@ def payloads() -> tuple[dict, dict, dict, dict]:
     expect["pairs3"] = pair_cells(fr3, v3, ["dte", "pt", "sl"])
     expect["pairs3_nomon"] = pair_cells(fr3, v3, ["dte", "pt", "sl"], nomon)
     expect["pairs3_pt25"] = pair_cells(fr3, [x for x in v3 if x[0]["pt"] == 25], ["dte", "pt", "sl"])
-    # A sweep where the thin outline per GRID differs from a GLOBAL one: sl
-    # has four values, so dte×pt cells pool four variants and the others two;
-    # the dte=45 pt=50 variants are thin (25 trades against 60). dte×pt's
-    # (45,50) cell, 100 trades, is under half ITS median (240) but not under
-    # half the median of every cell on the card (120).
-    filesP = {n: make_csv(40 + i, 25 if VARIANTSP[i][:2] == (45, 50) else 60) for i, n in enumerate(NAMESP)}
+    # A sweep where the thin outline per GRID differs from a GLOBAL one, both
+    # PER VARIANT: base 60 trades; every sl=200 variant 20; dte=45 pt=50
+    # (sl not 200) 25. dte×pt's (45,50) cell is 23.75 a variant against ITS
+    # median 50 -- thin; against the card's median, 42.5, it is not.
+    def countP(d, p_, sl):
+        return 20 if sl == 200 else 25 if (d, p_) == (45, 50) else 60
+    filesP = {n: make_csv(40 + i, countP(*VARIANTSP[i])) for i, n in enumerate(NAMESP)}
     sweepP = with_sessions(asyncio.run(analyze_batch([(n, c.encode()) for n, c in filesP.items()], None)))
     frP = {n: data_loader.parse_upload(filesP[n].encode(), n) for n in NAMESP}
     vP = [({"dte": d, "pt": p_, "sl": sl}, n) for (d, p_, sl), n in zip(VARIANTSP, NAMESP)]
     expect["pairsP"] = pair_cells(frP, vP, ["dte", "pt", "sl"])
     expect["thinP"] = thin_cells(expect["pairsP"])
-    all_n = sorted(c["n"] for g in expect["pairsP"].values() for c in g.values())
+    all_n = sorted(c["n"] / c["k"] for g in expect["pairsP"].values() for c in g.values())
     import statistics
     gmed = statistics.median(all_n)
-    expect["thinP_global"] = {k: sorted(key for key, c in g.items() if c["n"] < 0.5 * gmed)
+    expect["thinP_global"] = {k: sorted(key for key, c in g.items() if c["n"] / c["k"] < 0.5 * gmed)
                               for k, g in expect["pairsP"].items()}
+    # The unbalanced sweep (NAMESU).
+    filesU = {n: make_csv(90 + i, 30) for i, n in enumerate(NAMESU)}
+    sweepU = with_sessions(asyncio.run(analyze_batch([(n, c.encode()) for n, c in filesU.items()], None)))
+    frU = {n: data_loader.parse_upload(filesU[n].encode(), n) for n in NAMESU}
+    vU = [({"long": lo, "short": sh, "pt": p_}, n) for (lo, sh, p_), n in zip(VARIANTSU, NAMESU)]
+    expect["pairsU"] = pair_cells(frU, vU, ["long", "short", "pt"])
+    expect["thinU"] = thin_cells(expect["pairsU"])
+    expect["thinU_pooled"] = thin_cells(expect["pairsU"], per_variant=False)
+    expect["sweepU"] = sweepU
+    files.update(filesU)
     # A ONE-parameter sweep: no pair, no grid.
     files1 = {n: make_csv(70 + i) for i, n in enumerate(NAMES1)}
     sweep1 = with_sessions(asyncio.run(analyze_batch([(n, c.encode()) for n, c in files1.items()], None)))
@@ -300,7 +325,8 @@ window.fetch = async (u, init) => {
     window.__sent.push({ names: parts.map(f => f.name), gz: heads });
     if (window.__next === 'refuse') return reply(400, { detail: 'sweep_x.csv has dte; the other files have dte, pt. Nothing was loaded.' });
     return reply(200, window.__next === 'alone' ? FIX.alone : window.__next === 'sweep3' ? FIX.sweep3
-                     : window.__next === 'sweepP' ? FIX.expect.sweepP : window.__next === 'sweep1' ? FIX.expect.sweep1 : FIX.sweep);
+                     : window.__next === 'sweepP' ? FIX.expect.sweepP : window.__next === 'sweepU' ? FIX.expect.sweepU
+                     : window.__next === 'sweep1' ? FIX.expect.sweep1 : FIX.sweep);
   }
   if (/\/surface\/catalog$/.test(url)) return reply(200, FIX.catalog);
   if (/\/surface\/rank$/.test(url)) {
@@ -469,7 +495,8 @@ window.addEventListener('load', () => setTimeout(async () => {
         xs: [...t.querySelectorAll('thead tr:not(.ob-pgrid-bandrow) th')].map(txt).filter(Boolean),
         ys: [...t.querySelectorAll('tbody th:not(.ob-pgrid-band)')].map(txt),
         cells: [...t.querySelectorAll('tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => ({
-          text: txt(td.querySelector('.ob-pgrid-v')), thin: td.classList.contains('thin'),
+          text: txt(td.querySelector('.ob-pgrid-v')), thin: td.classList.contains('thin'), sub: txt(td.querySelector('.ob-pgrid-n')),
+          title: td.title,
           bg: getComputedStyle(td).backgroundColor, inl: td.style.background }))) };
       return { key: box.dataset.pair.replace('|', '×'), title: txt(box.querySelector('.ob-pgrid-pair-title')),
                train: tbl(box.querySelector('.ob-pgrid-wrap > table.ob-pgrid')), test: tbl(box.querySelector('.ob-pgrid-test table.ob-pgrid')),
@@ -539,6 +566,22 @@ window.addEventListener('load', () => setTimeout(async () => {
       }
       await setSel('ob-grid-m', 'avg');
     };
+    // Under every cell: its variants and DISTINCT entry days, against the
+    // reference -- never the pooled trade count.
+    const subProblems = E => {
+      const bad = [];
+      for (const pr of readPairs()) {
+        const G = E[pr.key.replace('×', '|')];
+        pr.train.ys.forEach((yv, r) => pr.train.xs.forEach((xv, k) => {
+          const w = G[xv + ',' + yv], got = pr.train.cells[r][k].sub;
+          const want = w ? `${w.k} variant${w.k === 1 ? '' : 's'} · ${w.days.toLocaleString()} day${w.days === 1 ? '' : 's'}` : '';
+          if (got !== want) bad.push(`${pr.key} ${xv},${yv}: "${got}" want "${want}"`);
+        }));
+      }
+      return bad;
+    };
+    const thinOf = () => Object.fromEntries(readPairs().map(p => [p.key.replace('×', '|'),
+      p.train.cells.flatMap((row, r) => row.map((cl, k) => cl.thin ? p.train.xs[k] + ',' + p.train.ys[r] : null)).filter(Boolean).sort()]));
     ok('the grid is on screen at ALL', await poll(() => shown(gridCard()) && c.grids.length > 0), true);
     ok('2 parameters: ONE pair -- dte × pt, dte across, pt down -- and no Across / Down selectors',
        [readPairs().map(p => [p.key, p.title, p.train.xs, p.train.ys]), !!document.getElementById('ob-grid-x'),
@@ -661,6 +704,9 @@ window.addEventListener('load', () => setTimeout(async () => {
     ok('each box says what its cells pool across', readPairs().map(p => p.note.split(' · ')[0]),
        ['each cell pools across sl (2 values)', 'each cell pools across pt (2 values)', 'each cell pools across dte (2 values)']);
     await checkPairs(FIX.expect.pairs3, '3-param');
+    ok('under each cell: its variants and distinct entry days, not pooled trades', subProblems(FIX.expect.pairs3), []);
+    ok('each box says how many of its combinations were run', readPairs().map(p => /· 4 of 4 combinations run ·/.test(p.note)),
+       [true, true, true]);
     // ONE colour scale across every grid: each cell's alpha is ITS |value|
     // against the largest |value| on the whole card.
     {
@@ -688,7 +734,7 @@ window.addEventListener('load', () => setTimeout(async () => {
          perGridMax.filter(a => a >= 0.999).length, 1);
     }
     // The dte×pt (45, 50) cell is thin in its own grid.
-    ok('the thin outline: dte×pt (45, 50), 40 trades against its grid\'s median 120', readPairs().map(p =>
+    ok('the thin outline: dte×pt (45, 50), 20 trades a variant against its grid\'s median 60', readPairs().map(p =>
        p.train.cells.flatMap((row, r) => row.map((cl, k) => cl.thin ? p.train.xs[k] + ',' + p.train.ys[r] : null)).filter(Boolean)),
        [['45,50'], [], []]);
     // The dte section: pooled avg and win, total = mean over that value's 4 variants.
@@ -825,11 +871,47 @@ window.addEventListener('load', () => setTimeout(async () => {
         ['pt×sl', ['25', '50'], ['50', '100', '150', '200']]]);
     await checkPairs(EP, '16-variant');
     ok('header bands on a four-value axis', bandProblems(), []);
-    const thinNow = Object.fromEntries(readPairs().map(p => [p.key.replace('×', '|'),
-      p.train.cells.flatMap((row, r) => row.map((cl, k) => cl.thin ? p.train.xs[k] + ',' + p.train.ys[r] : null)).filter(Boolean).sort()]));
+    const thinNow = thinOf();
     ok('the fixture separates the rules: per-grid and global thresholds outline different cells',
        JSON.stringify(FIX.expect.thinP) !== JSON.stringify(FIX.expect.thinP_global), true);
-    ok('thin outlines are per grid, each against its OWN median: ' + JSON.stringify(thinNow), thinNow, FIX.expect.thinP);
+    ok('thin outlines are per grid, each against its OWN median trades per variant: ' + JSON.stringify(thinNow), thinNow, FIX.expect.thinP);
+
+    // ── unbalanced combinations (the net-delta shape) ─────────────────────
+    window.__next = 'sweepU';
+    drop(FIX.namesU);
+    await until(() => c.sweep && c.sweep.variants.length === 10 && readPairs().length === 3
+                      && readPairs()[0].train.ys.length === 4, 8000); await wait(400);
+    const EU = FIX.expect.pairsU;
+    ok('10 unbalanced variants: three pairs, long × short has 2 × 4 cells', readPairs().map(p => [p.key, p.train.xs, p.train.ys]),
+       [['long×short', ['1', '2'], ['2', '3', '4', '5']], ['long×pt', ['1', '2'], ['25', '50']], ['short×pt', ['2', '3', '4', '5'], ['25', '50']]]);
+    await checkPairs(EU, 'unbalanced');
+    ok('long × short: "5 of 8 combinations run", the others "8 of 8"', readPairs().map(p => (p.note.match(/(\d+) of (\d+) combinations run/) || [''])[0]),
+       ['5 of 8 combinations run', '4 of 4 combinations run', '8 of 8 combinations run']);
+    {
+      const ls = readPairs()[0].train, blanks = [];
+      ls.ys.forEach((yv, r) => ls.xs.forEach((xv, k) => { if (!EU['long|short'][xv + ',' + yv]) blanks.push(ls.cells[r][k]); }));
+      ok('a combination never run is BLANK -- no value, nothing under it -- and its hover says so, unlike "—"',
+         [blanks.length, blanks.every(b => b.text === '' && b.sub === '' && /no variant has this combination/.test(b.title))], [3, true]);
+    }
+    ok('under each cell: variants and distinct days (4 variants against 1 in long × pt)', subProblems(EU), []);
+    ok('the fixture separates the rules: POOLED, the long=2 cells would be thin',
+       [FIX.expect.thinU_pooled['long|pt'], FIX.expect.thinU['long|pt']], [['2,25', '2,50'], []]);
+    ok('THIN is per variant: a combination built fewer times is not thin (' + JSON.stringify(thinOf()) + ')', thinOf(), FIX.expect.thinU);
+    // "In grids": unticking a parameter removes its pairs, in order, and it is
+    // still pooled across; under two ticked there is no grid, and saying so.
+    const inc = p => gridCard().querySelector(`input[data-grid-param="${p}"]`);
+    ok('an "in grids" box per parameter, all ticked', ['long', 'short', 'pt'].map(p => !!inc(p) && inc(p).checked), [true, true, true]);
+    inc('short').click(); await wait(300);
+    ok('short unticked: only long × pt, pooling across short (4 values)',
+       [readPairs().map(p => p.key), readPairs()[0] && readPairs()[0].note.split(' · ')[0], inc('short').checked],
+       [['long×pt'], 'each cell pools across short (4 values)', false]);
+    await checkPairs({ 'long|pt': EU['long|pt'] }, 'short out of the grids');
+    inc('long').click(); await wait(300);
+    const tooFew = [...gridCard().querySelectorAll('.ob-pgrid-note')].find(e => /at least two parameters/.test(txt(e)));
+    ok('one ticked: no pair box, and the card says why', [readPairs().length, shown(tooFew)], [0, true]);
+    inc('long').click(); inc('short').click(); await wait(300);
+    ok('ticked again: the three pairs in the sweep\'s order', [readPairs().map(p => p.key), shown(tooFew)],
+       [['long×short', 'long×pt', 'short×pt'], false]);
 
     // ── one parameter: no pair, no grid ──────────────────────────────────
     window.__next = 'sweep1';
@@ -863,7 +945,7 @@ def main() -> int:
             "min_date": "2020-01-02", "units": None, "description": f"metric {j}", "formula": None} for j in range(6)]
     fix = {
         "registry": registry_with_coverage(None), "sweep": sweep, "alone": alone, "expect": expect, "sweep3": sweep3,
-        "names3": NAMES3, "namesP": NAMESP, "names1": NAMES1,
+        "names3": NAMES3, "namesP": NAMESP, "names1": NAMES1, "namesU": NAMESU,
         "files": files, "names": NAMES, "variants": VARIANTS,
         "catalog": {"metrics": cat, "family_groups": [{"label": "IV", "color": "#3498db", "families": ["iv"]}],
                     "other_group": None, "form_labels": {"level": "level"}, "unit_formats": {},

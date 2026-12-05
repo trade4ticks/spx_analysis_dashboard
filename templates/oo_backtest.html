@@ -157,6 +157,7 @@
     .ob-param-off-note { margin-top:4px; font-size:11px; }
     .ob-pgrid-ctl { flex-wrap:wrap; gap:6px 10px; margin-bottom:8px; }
     .ob-pgrid-ctl .ob-sel { width:auto; min-width:90px; }
+    .ob-pgrid-inc { display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer; }
     .ob-pgrid-wrap { overflow-x:auto; }
     .ob-pgrid { border-collapse:separate; border-spacing:3px; font-size:12px; }
     .ob-pgrid th { color:var(--dim); font-weight:600; padding:4px 8px; text-align:center; white-space:nowrap; }
@@ -702,7 +703,15 @@
                 <option :value="mt.key" :selected="gridMetric === mt.key" x-text="mt.label"></option>
               </template>
             </select>
+            <!-- Which parameters pair up into grids (2026-12-05). Display
+                 only: an unticked parameter is still pooled across. -->
+            <span class="ob-lbl">In grids</span>
+            <template x-for="p in (sweep ? sweep.params : [])" :key="p">
+              <label class="ob-pgrid-inc"><input type="checkbox" :data-grid-param="p" :checked="!!gridParamOn(p)"
+                     @change="toggleGridParam(p)"><span x-text="p"></span></label>
+            </template>
           </div>
+          <div class="ob-dim ob-pgrid-note" x-show="gridTooFew()">Tick at least two parameters "in grids" to draw a grid.</div>
           <!-- EVERY pair of parameters at once (2026-10-27), one box each, in
                the sweep's parameter order; boxes take their tables' natural
                width and the browser packs them -- no breakpoints. In Full

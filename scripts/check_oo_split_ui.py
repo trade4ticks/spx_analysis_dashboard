@@ -1089,7 +1089,10 @@ def check_log(browser: str, label: str, files: dict[str, str], variant: str | No
                     f = next(v["file"] for v in sw["variants"] if v["params"][gx] == xv and v["params"][gy] == yv)
                     d = frame_[frame_["vfile"] == f]
                     row.append({"text": money2(float(d["pnl"].mean())) if len(d) else "—",
-                                "sub": f"{len(d):,} trades" if len(d) else "no trades"})
+                                # Under the value: the variants with trades and their
+                                # DISTINCT entry days (2026-12-05), not pooled trades.
+                                "sub": (f"1 variant · {d['d'].nunique():,} day{'' if d['d'].nunique() == 1 else 's'}"
+                                        if len(d) else "no trades")})
                 rows.append(row)
             return rows
 
@@ -1097,7 +1100,7 @@ def check_log(browser: str, label: str, files: dict[str, str], variant: str | No
             return [[{"text": c["text"], "sub": c["sub"]} for c in row] for row in g] if g else g
         gd = fa.get("fullDow", {}).get("grids") or {}
         w_tr, w_te = want_grid(nomon_all[nomon_all["d"] <= cut]), want_grid(nomon_all[nomon_all["d"] > cut])
-        check(strip(gd.get("train")) == w_tr, "Full view: the LEFT pivot is the train trades, every cell (avg P/L, trades) = pandas",
+        check(strip(gd.get("train")) == w_tr, "Full view: the LEFT pivot is the train trades, every cell (avg P/L, variants and distinct days) = pandas",
               json.dumps([strip(gd.get("train")), w_tr]))
         check(strip(gd.get("test")) == w_te, "Full view: the RIGHT pivot is the test trades, every cell = pandas",
               json.dumps([strip(gd.get("test")), w_te]))

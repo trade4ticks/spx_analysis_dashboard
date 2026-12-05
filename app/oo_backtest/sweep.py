@@ -38,7 +38,13 @@ import pandas as pd
 
 PARAM_PREFIX = "param_"
 VARIANT_COLUMN = "variant"
-MAX_FILES = 200
+# A BACKSTOP, not a measurement (2026-12-05, the user's call): what a load
+# costs scales with ROWS, and the byte cap below bounds those -- but it was
+# sized for MesoSim JSON and would let ~1.3M CSV rows through, far past
+# anything driven in a browser. 400 sits in the range that has been tried
+# (216 files of ~2,200 rows). Was 200, chosen with no measurement behind it.
+# Kept a constant on purpose: a setting is a second place a limit lives.
+MAX_FILES = 400
 # Refused above this, uncompressed. Parsing runs at roughly 15-20 MB/s here and
 # about half that on the VPS, and the Cloudflare tunnel ends a request at 100 s:
 # 300 MB leaves the market join, the payload and the encode their share. 75
