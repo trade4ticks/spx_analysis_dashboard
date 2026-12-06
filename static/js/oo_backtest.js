@@ -681,6 +681,18 @@ const OB_GRID_METRICS = [
   { key: 'n', label: 'Trade count', fmt: v => v.toLocaleString(), signed: false },
 ];
 
+/* The facet overlay (2026-12-06): most facets it draws. Past this nobody
+ * remembers which heatmap is where, so a parameter with more ticked values is
+ * not offered -- never the first 24 of them, which hides data silently. */
+const OB_FACET_MAX = 24;
+/* The threshold slider's step per grid metric: the last digit its cells show. */
+const OB_FACET_STEP = { avg: 0.01, total: 1, win: 0.1, maxdd: 1, calmar: 0.01, n: 1 };
+/* A cell's value AS DISPLAYED -- what the threshold compares, so a cell
+ * reading 3.00 (really 2.996) is never dimmed at 3. */
+function obFacetNum(metric, v) {
+  return metric.key === 'n' ? v : Number(metric.fmt(v).replace(/[$,%]/g, ''));
+}
+
 /* Bar opacity from a bin's trade count relative to the largest bin in that
  * chart: floor + (1 - floor) * (count / max) ^ gamma. Relative only -- a chart
  * whose bins are all small still spreads across the full range. Tuning knobs:
@@ -893,6 +905,10 @@ document.addEventListener('alpine:init', () => {
     // Across / Down selectors): [{ key, x, y, train, test, note }], test
     // only in Full view. See computeGrid.
     grids: [],
+    // The facet overlay: x / y / f the across, down and facet parameters; th
+    // the dragged threshold (null = the minimum, nothing dimmed). The rest is
+    // computed from the grid's own per-variant figures. See computeFacets.
+    facet: { open: false, down: false, x: '', y: '', f: '', th: null, gen: 0, lo: 0, hi: 0, step: 1, any: false, width: 4, boxes: [], msg: '' },
     paramRows: [],
     vk: 1,
     viewN: 0,
@@ -1199,6 +1215,7 @@ document.addEventListener('alpine:init', () => {
       OB_DATA.vparams = new Map((sw ? sw.variants : []).map(v => [v.id, v.params]));
       this.paramRows = [];
       this.grids = [];
+      Object.assign(this.facet, { open: false, x: '', y: '', f: '', th: null, boxes: [], msg: '' });
       if (!sw) return;
       const vid = full.columns.variant || [];
       for (const p of sw.params) {
@@ -1254,27 +1271,34 @@ document.addEventListener('alpine:init', () => {
     // parameter section shows the same comparison).
     gridShown() { return !!this.sweep && this.variantSel === 'all' && this.sweep.params.length >= 2; },
     gridMetrics() { return OB_GRID_METRICS; },
-    setGridMetric(k) { this.gridMetric = k; this.computeGrid(); },
+    // The overlay's threshold is a value of the metric, so it goes with it.
+    setGridMetric(k) { if (k !== this.gridMetric) this.facet.th = null; this.gridMetric = k; this.computeGrid(); },
     /* The parameters that pair up into grids, in the sweep's order. */
     gridParams() { return this.sweep ? this.sweep.params.filter(p => !this.gridOff[p]) : []; },
     gridParamOn(p) { return !this.gridOff[p]; },
     toggleGridParam(p) { this.gridOff = { ...this.gridOff, [p]: !this.gridOff[p] }; this.computeGrid(); },
     gridTooFew() { return this.gridShown() && this.gridParams().length < 2; },
 
-    computeGrid() {
-      const sw = this.sweep;
-      if (!this.gridShown()) { this.grids = []; return; }
+    /* Map id -> a variant's figures, with what a grid cell needs added once. */
+    gridFigures(per) {
       const cols = OB_DATA.columns;
       if (!OB_DATA.dayIndex || OB_DATA.dayIndex.cols !== cols) OB_DATA.dayIndex = { cols, ix: obDayIndex(cols) };
       const dix = OB_DATA.dayIndex.ix;
-      const figuresOf = per => new Map(per.map(f => {
+      return new Map(per.map(f => {
         if (f.calmar === undefined) f.calmar = obExtraStats(cols, f.rows, f.stats, null, 0).calmar;
         if (f.dayBits === undefined || f.dayIx !== dix) { f.dayBits = obDayBits(dix, f.rows); f.dayIx = dix; }
         return [f.id, f];
       }));
-      // An axis lists only the TICKED values: filter pt to 75 and the grid
-      // collapses to one column of it, which is the question being asked.
-      const ticked = Object.fromEntries(sw.params.map(p => [p, (sw.values[p] || []).filter(v => this.paramTicked(p, v))]));
+    },
+    // An axis lists only the TICKED values: filter pt to 75 and the grid
+    // collapses to one column of it, which is the question being asked.
+    tickedValues(p) { return ((this.sweep && this.sweep.values[p]) || []).filter(v => this.paramTicked(p, v)); },
+    gridMetricDef() { return OB_GRID_METRICS.find(m => m.key === this.gridMetric) || OB_GRID_METRICS[0]; },
+
+    computeGrid() {
+      const sw = this.sweep;
+      if (!this.gridShown()) { this.grids = []; this.closeFacets(); return; }
+      const ticked = Object.fromEntries(sw.params.map(p => [p, this.tickedValues(p)]));
       // Full view (P3): TWO pivots of the same shape -- train on the left,
       // test on the right -- from the filtered trades of each period. One
       // variant picked out of 90 by its train figure is a 90-way search;
@@ -1284,14 +1308,14 @@ document.addEventListener('alpine:init', () => {
       const sets = split ? [OB_DATA.splitPer.train, OB_DATA.splitPer.test] : [OB_DATA.per || []];
       // The per-variant figures are built ONCE per set; every pair only
       // regroups them (obParamGrid), which is cheap next to them.
-      const figs = sets.map(figuresOf);
+      const figs = sets.map(per => this.gridFigures(per));
       // Only the parameters ticked "in grids" pair up (the user's toggle,
       // 2026-12-05 -- e.g. long and short delta, collinear with net delta,
       // add three mostly-blank grids). An unticked parameter is still
       // POOLED across, like any parameter off a grid's axes.
       const pairs = obParamPairs(this.gridParams());
       const raw = pairs.map(([x, y]) => figs.map(f => obParamGrid(sw.variants, ticked, f, x, y)));
-      const metric = OB_GRID_METRICS.find(m => m.key === this.gridMetric) || OB_GRID_METRICS[0];
+      const metric = this.gridMetricDef();
       // ONE shading scale across EVERY grid and both periods: the same value
       // is the same colour anywhere on the card. A pair averaging over more
       // hidden variants looks washed out next to one averaging over fewer --
@@ -1316,9 +1340,94 @@ document.addEventListener('alpine:init', () => {
           ` · ${te ? `train ${thin(tr)}; test ${thin(te)}` : thin(tr)}`;
         return { key: `${x}|${y}`, x, y, train: tr, test: te || null, note };
       });
+      this.computeFacets();
     },
 
-    gridBuild(g, metric, maxAbs, gx, gy) {
+    /* ── the facet overlay: one pair's grid, once per value of a third ──── */
+
+    facetable() { return this.gridShown() && this.sweep.params.length >= 3; },
+    facetCount(p) { return this.tickedValues(p).length; },
+    facetOver(p) { return this.facetCount(p) > OB_FACET_MAX; },
+    facetOption(p) { return this.facetOver(p) ? `${p} (${this.facetCount(p)} values, max ${OB_FACET_MAX})` : p; },
+
+    openFacets() {
+      if (!this.facetable()) return;
+      const s = this.facet;
+      if (!s.x) {
+        // The first three parameters, those ticked "in grids" first; the
+        // facet parameter is the first of the rest that fits the cap.
+        const on = this.gridParams(), order = [...on, ...this.sweep.params.filter(p => !on.includes(p))];
+        const f = order.slice(2).find(p => !this.facetOver(p)) || order.slice(0, 2).find(p => !this.facetOver(p)) || order[2];
+        [s.x, s.y] = order.filter(p => p !== f);
+        s.f = f;
+      }
+      s.open = true;
+      this.computeFacets();
+    },
+    closeFacets() { if (this.facet.open) Object.assign(this.facet, { open: false, down: false, boxes: [] }); },
+
+    /* Choosing a parameter another selector holds swaps the two. */
+    setFacet(role, p) {
+      const s = this.facet, other = ['x', 'y', 'f'].find(r => r !== role && s[r] === p);
+      if (other) s[other] = s[role];
+      s[role] = p;
+      this.computeFacets();
+    },
+
+    /* Regroups the figures the last recompute() left, so there is no second
+     * copy of the filters. With the split on it is TRAIN ONLY, in Full view
+     * too: dragging a threshold to pick a value is selection, as ranking is.
+     * Nothing here depends on the threshold -- the slider only toggles a
+     * class -- so facets cannot move or rescale as it is dragged. */
+    computeFacets() {
+      const s = this.facet, sw = this.sweep;
+      if (!s.open) return;
+      s.boxes = []; s.msg = ''; s.any = false;
+      if (this.facetOver(s.f)) {
+        s.msg = `${s.f} has ${this.facetCount(s.f)} values; at most ${OB_FACET_MAX} heatmaps are drawn. ` +
+                'Choose another parameter, or untick values in the sidebar.';
+        return;
+      }
+      const per = (this.viewFull() ? OB_DATA.splitPer && OB_DATA.splitPer.train : OB_DATA.per) || [];
+      const figs = this.gridFigures(per), metric = this.gridMetricDef();
+      const ticked = { [s.x]: this.tickedValues(s.x), [s.y]: this.tickedValues(s.y) };
+      const fv = this.tickedValues(s.f);
+      const raw = fv.map(v => obParamGrid(sw.variants.filter(t => t.params[s.f] === v), ticked, figs, s.x, s.y));
+      // ONE colour scale across every facet.
+      const vals = raw.flatMap(g => g.cells.flat()).filter(c => c.n && c[metric.key] !== null).map(c => c[metric.key]);
+      const maxAbs = Math.max(0, ...vals.map(Math.abs)), nums = vals.map(v => obFacetNum(metric, v));
+      s.any = vals.length > 0;
+      s.lo = s.any ? Math.min(...nums) : 0;
+      s.hi = s.any ? Math.max(...nums) : 0;
+      s.step = OB_FACET_STEP[metric.key];
+      // Every column the widest value's width -- over EVERY metric, so all
+      // facets are one size and changing metric does not re-wrap them.
+      s.width = Math.max(4, ...raw.flatMap(g => g.cells.flat()).filter(c => c.n)
+        .flatMap(c => OB_GRID_METRICS.filter(m => c[m.key] !== null).map(m => m.fmt(c[m.key]).length)));
+      // Each computation's boxes are NEW elements (`id` carries a generation).
+      // Alpine will not run one job twice in a flush: a cell's class, queued
+      // by the threshold, ran against the OLD cell and was then not re-run
+      // when the x-for handed it the new one -- cells stayed dimmed wrongly
+      // after a metric change.
+      s.gen++;
+      s.boxes = raw.map((g, i) => {
+        const b = this.gridBuild(g, metric, maxAbs, s.x, s.y, `${s.f}=${fv[i]} · `);
+        return { id: `${s.gen}:${fv[i]}`, key: String(fv[i]), xs: b.xs, ys: b.ys, rows: b.rows.map((row, r) => row.map((c, k) => ({
+          ...c, num: c.empty ? null : obFacetNum(metric, g.cells[r][k][metric.key]) }))) };
+      });
+    },
+
+    /* The threshold in force: the dragged one within the range in view. */
+    facetTh() { const s = this.facet; return s.th === null ? s.lo : Math.min(s.hi, Math.max(s.lo, s.th)); },
+    /* In ONE effect and this order: a range input clamps `value` to the min
+     * and max it has at that moment. */
+    facetSlider(el) { const s = this.facet; el.min = s.lo; el.max = s.hi; el.step = s.step; el.value = this.facetTh(); },
+    setFacetTh(v) { const s = this.facet, n = Number(v); s.th = n <= s.lo ? null : n; },
+    facetBelow(c) { return !!c && c.num !== null && c.num < this.facetTh() - 1e-9; },
+    facetThText() { return this.facet.any ? '≥ ' + this.gridMetricDef().fmt(this.facetTh()) : '—'; },
+    facetNote() { return this.splitOn() ? `train trades only · entries on or before ${this.split.cutoff}` : ''; },
+
+    gridBuild(g, metric, maxAbs, gx, gy, prefix = '') {
       // THIN is per VARIANT (see OB_GRID_THIN): pooled trades / variants with trades.
       const perVar = c => (c.n && c.inView ? c.n / c.inView : null);
       const median = obMedian(g.cells.flat().map(perVar).filter(v => v !== null));
@@ -1332,7 +1441,7 @@ document.addEventListener('alpine:init', () => {
                        (c.days === null ? '' : ` · ${c.days.toLocaleString()} day${c.days === 1 ? '' : 's'}`);
       const rows = g.cells.map((row, r) => row.map((c, k) => {
         const v = c[metric.key];
-        const where = lab(gx, g.xs[k]) + ' · ' + lab(gy, g.ys[r]);
+        const where = prefix + lab(gx, g.xs[k]) + ' · ' + lab(gy, g.ys[r]);
         if (!c.variants) return { text: '', sub: '', bg: 'transparent', title: `${where}: no variant has this combination`, empty: true };
         if (!c.n || v === null) {
           return { text: '—', sub: c.n ? sub(c) : 'no trades', bg: 'transparent', empty: true,

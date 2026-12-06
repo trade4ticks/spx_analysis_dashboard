@@ -54,6 +54,15 @@ with payloads the REAL router built (analyze_batch, no database):
     trades is outlined
   * the parameter sections: avg and win rate pool, a value's TOTAL is the
     mean over the variants holding that value
+  * THE FACET OVERLAY (2026-12-06), on the user's shape -- pt x exitdte once
+    per twelve deltapair labels: Expand costs no height and is absent under
+    three parameters; every cell of every facet against stats.py; ONE colour
+    scale over all facets, unmoved by the slider; dragging it dims exactly
+    the cells displayed below it, to near the background, and moves nothing;
+    the range is the data's; train only with the split on, in Full view too;
+    filters inherited; selectors swap; the metric shared with the card; over
+    24 values refused; Esc, the margin and x close it, a drag released in
+    the margin does not
   * no console errors (an Alpine expression error leaves a control inert)
 
 No browser (the VPS) -> SKIP.
@@ -176,6 +185,23 @@ VARIANTSU = [(lo, sh, p) for lo, sh in COMBOSU for p in (25, 50)]
 NAMESU = [f"u_long{lo}_short{sh}_pt{p}.csv" for lo, sh, p in VARIANTSU]
 
 
+# The facet overlay: the user's sweep in miniature, one CSV with param_*
+# columns. +6 33/42 x pt=75 x exitdte=0 is never run.
+DELTAPAIRS = ["+1 31/41", "+1 34/45", "+2 32/42", "+2 35/46", "+3 33/43", "+3 36/47",
+              "+4 34/44", "+4 37/48", "+5 35/45", "+5 38/49", "+6 33/42", "+6 39/50"]
+FX_PT, FX_DTE = [25, 35, 45, 55, 65, 75], [0, 7, 14]
+
+
+def param_csv(combos: list[dict], seed0: int, n: int) -> str:
+    frames = []
+    for i, combo in enumerate(combos):
+        f = pd.read_csv(io.StringIO(make_csv(seed0 + i, n)), dtype=str)
+        for k, v in combo.items():
+            f[f"param_{k}"] = v
+        frames.append(f)
+    return pd.concat(frames).to_csv(index=False)
+
+
 def payloads() -> tuple[dict, dict, dict, dict]:
     """(sweep payload, the third variant's file alone, expected figures, files)."""
     import logging
@@ -270,6 +296,26 @@ def payloads() -> tuple[dict, dict, dict, dict]:
     expect["thinU_pooled"] = thin_cells(expect["pairsU"], per_variant=False)
     expect["sweepU"] = sweepU
     files.update(filesU)
+    # The facet overlay's two sweeps.
+    combosF = [{"pt": p_, "exitdte": d, "deltapair": dp} for p_ in FX_PT for d in FX_DTE for dp in reversed(DELTAPAIRS)
+               if (p_, d, dp) != (75, 0, "+6 33/42")]
+    filesF = {"facets.csv": param_csv(combosF, 500, 14)}
+    sweepF = with_sessions(asyncio.run(analyze_batch([(n, c.encode()) for n, c in filesF.items()], None)))
+    frF = data_loader.parse_upload(filesF["facets.csv"].encode(), "facets.csv")
+    cutF = "2024-08-01"
+
+    def facet_cells(df):
+        return {f"{dp}|{p_},{d}": cell([figures(g)]) for (dp, p_, d), g in
+                df.groupby(["param_deltapair", df["param_pt"].astype(int), df["param_exitdte"].astype(int)])}
+    expect["facets"] = facet_cells(frF)
+    expect["facets_train"] = facet_cells(frF[frF["date_opened"] <= cutF])
+    expect["facets_nomon"] = facet_cells(nomon(frF))
+    expect.update({"sweepF": sweepF, "cutF": cutF, "pairsF": DELTAPAIRS})
+    # 30 values of the third parameter: over the cap.
+    filesC = {"cap.csv": param_csv([{"a": i % 2, "b": i // 2 % 2, "c": i} for i in range(30)], 800, 6)}
+    expect["sweepC"] = with_sessions(asyncio.run(analyze_batch([(n, c.encode()) for n, c in filesC.items()], None)))
+    files.update(filesF)
+    files.update(filesC)
     # A ONE-parameter sweep: no pair, no grid.
     files1 = {n: make_csv(70 + i) for i, n in enumerate(NAMES1)}
     sweep1 = with_sessions(asyncio.run(analyze_batch([(n, c.encode()) for n, c in files1.items()], None)))
@@ -326,6 +372,7 @@ window.fetch = async (u, init) => {
     if (window.__next === 'refuse') return reply(400, { detail: 'sweep_x.csv has dte; the other files have dte, pt. Nothing was loaded.' });
     return reply(200, window.__next === 'alone' ? FIX.alone : window.__next === 'sweep3' ? FIX.sweep3
                      : window.__next === 'sweepP' ? FIX.expect.sweepP : window.__next === 'sweepU' ? FIX.expect.sweepU
+                     : window.__next === 'sweepF' ? FIX.expect.sweepF : window.__next === 'sweepC' ? FIX.expect.sweepC
                      : window.__next === 'sweep1' ? FIX.expect.sweep1 : FIX.sweep);
   }
   if (/\/surface\/catalog$/.test(url)) return reply(200, FIX.catalog);
@@ -912,6 +959,158 @@ window.addEventListener('load', () => setTimeout(async () => {
     inc('long').click(); inc('short').click(); await wait(300);
     ok('ticked again: the three pairs in the sweep\'s order', [readPairs().map(p => p.key), shown(tooFew)],
        [['long×short', 'long×pt', 'short×pt'], false]);
+
+    // ── the facet overlay ────────────────────────────────────────────────
+    window.__next = 'sweepF';
+    drop(['facets.csv']);
+    await until(() => c.sweep && c.sweep.variants.length === 215 && c.grids.length === 3); await wait(400);
+    const fx = () => document.querySelector('.ob-fx');
+    const expandBtn = () => gridCard().querySelector('.ob-fx-open');
+    const boxes = () => [...document.querySelectorAll('.ob-fx-box')];
+    const tds = () => [...document.querySelectorAll('.ob-fx-box td')];
+    const slider = () => document.getElementById('ob-fx-t');
+    const drag = async v => { const e = slider(); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); await wait(60); };
+    const place = () => JSON.stringify(boxes().concat(tds()).map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+    const readFx = () => boxes().map(b => ({ key: txt(b.querySelector('.ob-fx-title')),
+      xs: [...b.querySelectorAll('thead th')].map(txt).filter(Boolean), ys: [...b.querySelectorAll('tbody th')].map(txt),
+      cells: [...b.querySelectorAll('tbody tr')].map(tr => [...tr.querySelectorAll('td')].map(td => ({
+        text: txt(td), below: td.classList.contains('below'), op: Number(getComputedStyle(td).opacity),
+        outline: getComputedStyle(td).outlineStyle, thin: td.classList.contains('thin'), bg: td.style.background, title: td.title }))) }));
+    // Every facet cell against stats.py: text, hover, one colour scale.
+    const fxProblems = (E, key) => {
+      const bad = [], m = OB_GRID_METRICS.find(x => x.key === key);
+      const maxAbs = Math.max(...Object.values(E).map(x => x[key]).filter(v => v !== null).map(Math.abs));
+      for (const b of readFx()) b.ys.forEach((yv, r) => b.xs.forEach((xv, k) => {
+        const got = b.cells[r][k], e = E[`${b.key}|${xv},${yv}`], at = `${b.key} ${xv},${yv}`;
+        if (!e || e[key] === null) { if (!['', '—'].includes(got.text) || got.below) bad.push(at + ' should hold nothing: ' + got.text); return; }
+        // One step of the display: pandas and JS sum in different orders, so an exact half cent may round either way.
+        const num = t => Number(t.replace(/[$,%]/g, ''));
+        if (!(Math.abs(num(got.text) - num(m.fmt(e[key]))) <= OB_FACET_STEP[key] * 1.01)) bad.push(`${at}: ${got.text}, want ${m.fmt(e[key])}`);
+        if (!got.title.includes(`deltapair=${b.key} · `)) bad.push(at + ' hover: ' + got.title);
+        const want = 0.12 + 0.88 * Math.abs(e[key]) / maxAbs;
+        if (Math.abs(alphaOf(got.bg) - want) > 0.006) bad.push(`${at} shade ${got.bg}, want ${want}`);
+      }));
+      return bad.slice(0, 4);
+    };
+    const belowProblems = th => {
+      const bad = []; let n = 0, live = 0;
+      for (const b of readFx()) for (const row of b.cells) for (const x of row) {
+        const want = !['', '—'].includes(x.text) && Number(x.text.replace(/[$,%]/g, '')) < th;
+        n += want; live += !want;
+        if (x.below !== want || (want ? x.op > 0.1 || x.outline !== 'none' : x.op !== 1)) bad.push([b.key, x.text, x.below, x.op]);
+      }
+      return { bad: bad.slice(0, 3), split: n > 10 && live > 10 };
+    };
+    ok('closed: nothing of the overlay is in the page, only the Expand button', [!!fx(), shown(expandBtn()), txt(expandBtn())], [false, true, 'Expand']);
+    {
+      const h = () => gridCard().querySelector('.ob-card-hdr').getBoundingClientRect().height, with_ = h();
+      expandBtn().style.display = 'none';
+      const without = h(); expandBtn().style.display = '';
+      ok('the Expand button adds no height to the card', with_, without);
+    }
+    const nSent = window.__sent.length;
+    expandBtn().click(); await until(() => boxes().length > 0); await wait(200);
+    ok('opens on the first three parameters, one facet per deltapair in text order, the header only its value',
+       [['x', 'y', 'f'].map(r => document.getElementById('ob-fx-' + r).value), readFx().map(b => b.key)], [['pt', 'exitdte', 'deltapair'], FIX.expect.pairsF]);
+    {
+      const r = fx().getBoundingClientRect(), p = fx().querySelector('.ob-fx-panel').getBoundingClientRect();
+      ok('it covers the viewport with a 24px margin to click in', [r.width, r.height, p.left, p.top, innerWidth - p.right, innerHeight - p.bottom],
+         [innerWidth, innerHeight, 24, 24, 24, 24]);
+      const b = document.querySelector('.ob-fx-body');
+      ok('twelve facets fit at 1600 x 1200 without scrolling', [b.scrollHeight <= b.clientHeight, b.scrollWidth <= b.clientWidth], [true, true]);
+      ok('every facet is the same size', new Set(boxes().map(x => { const q = x.getBoundingClientRect(); return q.width.toFixed(1) + 'x' + q.height.toFixed(1); })).size, 1);
+    }
+    const home = place();
+    for (const key of ['avg', 'total', 'win', 'maxdd', 'calmar', 'n']) {
+      await setSel('ob-fx-m', key); await wait(150);
+      ok('changing metric moves no facet or cell (' + key + ')', place() === home, true);
+      ok('facets, ' + key + ': every cell against stats.py, ONE colour scale', fxProblems(FIX.expect.facets, key), []);
+      const disp = tds().map(txt).filter(t => t && t !== '—').map(t => Number(t.replace(/[$,%]/g, '')));
+      const lo = Math.min(...disp), hi = Math.max(...disp);
+      ok('slider, ' + key + ': from the data\'s min to its max, starting at the min', [+slider().min, +slider().max, +slider().value], [lo, hi, lo]);
+      ok('at the minimum nothing is dimmed (' + key + ')', tds().filter(t => t.classList.contains('below')).length, 0);
+      if (lo === hi) continue;
+      const before = place(), bgs = JSON.stringify(tds().map(t => t.style.background)), order = JSON.stringify(readFx().map(b => b.key));
+      // A value some cell displays exactly: that cell must stay lit.
+      const th = disp.slice().sort((a, b) => a - b)[disp.length >> 1];
+      await drag(th);
+      const bp = belowProblems(th);
+      ok('threshold ' + th + ' (' + key + '): exactly the cells displayed below it drop to the background, at it stays', [bp.bad, key === 'n' || bp.split], [[], true]);
+      ok('and nothing moved, reordered or rescaled (' + key + ')', [place() === before, JSON.stringify(tds().map(t => t.style.background)) === bgs,
+         JSON.stringify(readFx().map(b => b.key)) === order], [true, true, true]);
+      await drag(hi);
+      ok('at the maximum the best cell is still lit (' + key + ')', tds().some(t => !t.classList.contains('below') && txt(t) && txt(t) !== '—'), true);
+    }
+    ok('the metric is the card\'s own setting', [c.gridMetric, document.getElementById('ob-grid-m').value], ['n', 'n']);
+    await setSel('ob-fx-m', 'calmar');
+    {
+      // A drag step is a class toggle: measured, not asserted tightly (a budget).
+      const ts = [], lo = +slider().min, hi = +slider().max;
+      for (let i = 0; i < 20; i++) {
+        const t0 = performance.now();
+        slider().value = lo + (hi - lo) * (i % 2 ? 0.2 : 0.8);
+        slider().dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => c.$nextTick(r));
+        void document.body.offsetHeight;
+        ts.push(performance.now() - t0);
+      }
+      ts.sort((a, b) => a - b);
+      out.push((ts[10] < 100 ? 'ok|' : 'FAIL|') + `a drag step over 215 cells repaints in ${ts[10].toFixed(1)} ms (median; worst ${ts[19].toFixed(1)})|${ts[10]}|< 100`);
+    }
+    await drag(1);
+    const kept = +slider().value;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(100);
+    ok('Escape closes it, and it leaves the page', !!fx(), false);
+    c.toggleCat(dow3, 0); await wait(300);
+    expandBtn().click(); await until(() => boxes().length > 0); await wait(150);
+    ok('reopened under a filter: the cells follow it, the threshold is kept', [fxProblems(FIX.expect.facets_nomon, 'calmar'), +slider().value, belowProblems(kept).bad],
+       [[], kept, []]);
+    document.querySelector('.ob-fx-close').click(); await wait(100);
+    ok('the × closes it', !!fx(), false);
+    c.toggleCat(dow3, 0); await wait(300);
+    expandBtn().click(); await until(() => boxes().length > 0);
+    const ev = (el, t) => el.dispatchEvent(new MouseEvent(t, { bubbles: true }));
+    ev(slider(), 'mousedown'); ev(fx(), 'click'); await wait(80);
+    ok('a slider drag released in the margin does not close it', !!fx(), true);
+    ev(document.querySelector('.ob-fx-body'), 'mousedown'); ev(document.querySelector('.ob-fx-body'), 'click'); await wait(80);
+    ok('nor does a click inside', !!fx(), true);
+    await setSel('ob-fx-x', 'deltapair');
+    ok('choosing the facet parameter across swaps the two', [['x', 'y', 'f'].map(r => document.getElementById('ob-fx-' + r).value), readFx().map(b => b.key)],
+       [['deltapair', 'exitdte', 'pt'], ['25', '35', '45', '55', '65', '75']]);
+    ev(fx(), 'mousedown'); ev(fx(), 'click'); await wait(100);
+    ok('a click in the margin closes it', !!fx(), false);
+    expandBtn().click(); await until(() => boxes().length > 0);
+    ok('the selectors keep their choice', ['x', 'y', 'f'].map(r => document.getElementById('ob-fx-' + r).value), ['deltapair', 'exitdte', 'pt']);
+    await setSel('ob-fx-f', 'deltapair');
+    c.closeFacets(); await wait(50);
+    // Train only with the split on -- in Full view too.
+    c.setSplit(true); c.setCutoff(FIX.expect.cutF); await wait(400);
+    for (const view of ['train', 'full']) {
+      c.setSplitView(view); await wait(400);
+      expandBtn().click(); await until(() => boxes().length > 0); await wait(150);
+      await drag(slider().min);
+      ok(view + ' view: the facets are the TRAIN trades, and it says so', [fxProblems(FIX.expect.facets_train, 'calmar'),
+         [...fx().querySelectorAll('.ob-dim')].filter(shown).map(txt)], [[], ['train trades only · entries on or before ' + FIX.expect.cutF]]);
+      c.closeFacets(); await wait(50);
+    }
+    c.setSplit(false); await wait(300);
+    // Parameter filters: only ticked values are facets.
+    c.toggleCat(c.paramRows.find(m => m.label === 'deltapair'), FIX.expect.pairsF[3]); await wait(300);
+    expandBtn().click(); await until(() => boxes().length > 0);
+    ok('an unticked deltapair is not drawn, the rest keep their order', readFx().map(b => b.key), FIX.expect.pairsF.filter((_, i) => i !== 3));
+    ok('opening it sent nothing to the server', window.__sent.length, nSent);
+    c.closeFacets();
+    // Over the cap.
+    window.__next = 'sweepC';
+    drop(['cap.csv']);
+    await until(() => c.sweep && c.sweep.variants.length === 30 && c.grids.length === 3); await wait(300);
+    expandBtn().click(); await until(() => boxes().length > 0);
+    const optC = [...document.getElementById('ob-fx-f').options].find(o => o.value === 'c');
+    ok('30 values: not offered as the facet, and says why', [c.facet.f !== 'c', optC.disabled, txt(optC)], [true, true, 'c (30 values, max 24)']);
+    await setSel(c.facet.x === 'c' ? 'ob-fx-x' : 'ob-fx-y', c.facet.f);
+    ok('swapped into the facet: no heatmaps, and it says why, rather than the first 24',
+       [boxes().length, /^c has 30 values; at most 24/.test(txt(document.querySelector('.ob-fx-body .ob-dim')))], [0, true]);
+    c.closeFacets(); await wait(50);
 
     // ── one parameter: no pair, no grid ──────────────────────────────────
     window.__next = 'sweep1';

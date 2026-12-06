@@ -381,7 +381,7 @@ COVERS = {
     "check_portfolio":           [(r"portfolio cases: (\d+)", 8)],                  # 10
     "check_portfolio_ui":        [(r"(\d+) clicked assertions", 200)],              # 265
     "check_oo_notes_ui":         [(r"(\d+) clicked assertions", 16)],               # 21
-    "check_oo_sweep_ui":         [(r"(\d+) clicked assertions", 96)],               # 128
+    "check_oo_sweep_ui":         [(r"(\d+) clicked assertions", 178)],              # 237 (the facet overlay)
     "check_oo_offstate":         [(r"(\d+) comparisons with the recording", 23)],   # 30
     "check_oo_split_ui":         [(r"(\d+) assertions, failures", 130)],            # 176
     "check_oo_market_sql":       [("ok", 150)],                                     # 197

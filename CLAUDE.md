@@ -227,6 +227,27 @@ docs — done. **The feature is complete.** Code: `app/oo_backtest/sweep.py`,
   approved. The corner cell is empty. The gate checks names (column band =
   column parameter), spans and measured edges; swapped or mis-spanned bands
   fail it.
+- **THE FACET OVERLAY (2026-12-06; the user's ask).** *Expand* on the
+  Parameter grid card (three or more parameters): one pair's heatmap once per
+  value of a third, full viewport, `x-if` — closed it costs no height (the
+  user's first requirement). It regroups `OB_DATA.per` through `obParamGrid` /
+  `gridBuild`: no second copy of the filters, and the metric IS the card's
+  `gridMetric`. Settled: ONE colour scale over every facet, never moved by the
+  slider; **facets never move** (no sorting; columns sized over all six
+  metrics so changing metric does not re-wrap); text-sorted by the parameter's
+  own order (a label that sorts badly is relabelled upstream, never worked
+  around); headers say the value only, no counts; a single MINIMUM threshold,
+  no direction toggle; a failing cell drops to opacity .07, **not a grey
+  fill** (Max DD's passing cells are its palest) and loses its THIN outline;
+  the threshold compares the value AS DISPLAYED. **Train only with the split
+  on, Full view included** — picking by threshold is selection. At most
+  `OB_FACET_MAX` 24: refused with the reason, never truncated. Esc, × or a
+  click in the 24px margin closes it.
+  **Alpine will not run one job twice in a flush**: a cell's class effect,
+  queued by the threshold, ran on the OLD x-for item and was not re-run when
+  the item changed, so cells stayed dimmed after a metric change. Hence the
+  generation in each box's key, and ONE `x-effect` for the slider's min / max
+  / value. Gate: `check_oo_sweep_ui`.
 - **Parameter FILTERS (2026-10-19).** The middle ground between one
   variant and ALL: each parameter is an ordinary categorical filter card
   (`paramRows` have `filter: true`; `filterDefs()` = parameters first, then
