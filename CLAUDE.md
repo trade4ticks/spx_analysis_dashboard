@@ -240,9 +240,20 @@ docs — done. **The feature is complete.** Code: `app/oo_backtest/sweep.py`,
   no direction toggle; a failing cell drops to opacity .07, **not a grey
   fill** (Max DD's passing cells are its palest) and loses its THIN outline;
   the threshold compares the value AS DISPLAYED. **Train only with the split
-  on, Full view included** — picking by threshold is selection. At most
-  `OB_FACET_MAX` 24: refused with the reason, never truncated. Esc, × or a
+  on, Full view included** — picking by threshold is selection. Esc, × or a
   click in the 24px margin closes it.
+  **The SECOND facet (2026-12-08):** "and per", `facet.g`, four or more
+  parameters, off by default (off = the one-facet view unchanged). On, the
+  first facet parameter runs across and the second down, at fixed grid places
+  (it scrolls, never wraps); headers name parameter and value (the user's
+  sketch), each once; a never-run combination keeps its place, blank, at full
+  size; the hover names both. A cell then pools only the parameters on none of
+  the four selectors. **No cap on facets, either view (the user's call; the
+  old 24 is gone)** — what it costs is CELLS (blank ones included) and, past
+  a few hundred, facets. Measured in headless Edge, no GPU, open / one drag
+  step: 540 cells (15 × 6×6) 0.4 s / 32 ms; 1,440 0.9 s / 94 ms; 3,600
+  (100 × 6×6) 2.7 s / 254 ms; 7,200 5.9 s / 0.6 s; 12,960 12 s / 1.2 s;
+  28,800 throws (`Math.max(...)` over every figure).
   **Alpine will not run one job twice in a flush**: a cell's class effect,
   queued by the threshold, ran on the OLD x-for item and was not re-run when
   the item changed, so cells stayed dimmed after a metric change. Hence the

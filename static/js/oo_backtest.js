@@ -681,11 +681,7 @@ const OB_GRID_METRICS = [
   { key: 'n', label: 'Trade count', fmt: v => v.toLocaleString(), signed: false },
 ];
 
-/* The facet overlay (2026-12-06): most facets it draws. Past this nobody
- * remembers which heatmap is where, so a parameter with more ticked values is
- * not offered -- never the first 24 of them, which hides data silently. */
-const OB_FACET_MAX = 24;
-/* The threshold slider's step per grid metric: the last digit its cells show. */
+/* The facet overlay (2026-12-06). The threshold slider's step per grid metric: the last digit its cells show. */
 const OB_FACET_STEP = { avg: 0.01, total: 1, win: 0.1, maxdd: 1, calmar: 0.01, n: 1 };
 /* A cell's value AS DISPLAYED -- what the threshold compares, so a cell
  * reading 3.00 (really 2.996) is never dimmed at 3. */
@@ -905,10 +901,12 @@ document.addEventListener('alpine:init', () => {
     // Across / Down selectors): [{ key, x, y, train, test, note }], test
     // only in Full view. See computeGrid.
     grids: [],
-    // The facet overlay: x / y / f the across, down and facet parameters; th
+    // The facet overlay: x / y / f the across, down and facet parameters; g
+    // the second facet parameter ('' = off; on, f runs across the page and g
+    // down it, `heads` naming both); th
     // the dragged threshold (null = the minimum, nothing dimmed). The rest is
     // computed from the grid's own per-variant figures. See computeFacets.
-    facet: { open: false, down: false, x: '', y: '', f: '', th: null, gen: 0, lo: 0, hi: 0, step: 1, any: false, width: 4, boxes: [], msg: '' },
+    facet: { open: false, down: false, x: '', y: '', f: '', g: '', th: null, gen: 0, lo: 0, hi: 0, step: 1, any: false, width: 4, heads: [], boxes: [] },
     paramRows: [],
     vk: 1,
     viewN: 0,
@@ -1215,7 +1213,7 @@ document.addEventListener('alpine:init', () => {
       OB_DATA.vparams = new Map((sw ? sw.variants : []).map(v => [v.id, v.params]));
       this.paramRows = [];
       this.grids = [];
-      Object.assign(this.facet, { open: false, x: '', y: '', f: '', th: null, boxes: [], msg: '' });
+      Object.assign(this.facet, { open: false, x: '', y: '', f: '', g: '', th: null, heads: [], boxes: [] });
       if (!sw) return;
       const vid = full.columns.variant || [];
       for (const p of sw.params) {
@@ -1343,32 +1341,35 @@ document.addEventListener('alpine:init', () => {
       this.computeFacets();
     },
 
-    /* ── the facet overlay: one pair's grid, once per value of a third ──── */
+    /* ── the facet overlay: one pair's grid, once per value of a third, or
+     * once per combination of a third and a fourth ─────────────────────── */
 
     facetable() { return this.gridShown() && this.sweep.params.length >= 3; },
-    facetCount(p) { return this.tickedValues(p).length; },
-    facetOver(p) { return this.facetCount(p) > OB_FACET_MAX; },
-    facetOption(p) { return this.facetOver(p) ? `${p} (${this.facetCount(p)} values, max ${OB_FACET_MAX})` : p; },
+    /* The second facet needs a fourth parameter. Switched off, it has none to
+     * swap, so it offers only those no other selector holds. */
+    facetable2() { return !!this.sweep && this.sweep.params.length >= 4; },
+    facetOptions2() {
+      const s = this.facet;
+      return (this.sweep ? this.sweep.params : []).filter(p => s.g || ![s.x, s.y, s.f].includes(p));
+    },
 
     openFacets() {
       if (!this.facetable()) return;
       const s = this.facet;
       if (!s.x) {
-        // The first three parameters, those ticked "in grids" first; the
-        // facet parameter is the first of the rest that fits the cap.
+        // The first three parameters, those ticked "in grids" first.
         const on = this.gridParams(), order = [...on, ...this.sweep.params.filter(p => !on.includes(p))];
-        const f = order.slice(2).find(p => !this.facetOver(p)) || order.slice(0, 2).find(p => !this.facetOver(p)) || order[2];
-        [s.x, s.y] = order.filter(p => p !== f);
-        s.f = f;
+        [s.x, s.y, s.f] = order;
       }
       s.open = true;
       this.computeFacets();
     },
-    closeFacets() { if (this.facet.open) Object.assign(this.facet, { open: false, down: false, boxes: [] }); },
+    closeFacets() { if (this.facet.open) Object.assign(this.facet, { open: false, down: false, heads: [], boxes: [] }); },
 
-    /* Choosing a parameter another selector holds swaps the two. */
+    /* Choosing a parameter another selector holds swaps the two; '' is the
+     * second facet switched off. */
     setFacet(role, p) {
-      const s = this.facet, other = ['x', 'y', 'f'].find(r => r !== role && s[r] === p);
+      const s = this.facet, other = p && ['x', 'y', 'f', 'g'].find(r => r !== role && s[r] === p);
       if (other) s[other] = s[role];
       s[role] = p;
       this.computeFacets();
@@ -1382,17 +1383,15 @@ document.addEventListener('alpine:init', () => {
     computeFacets() {
       const s = this.facet, sw = this.sweep;
       if (!s.open) return;
-      s.boxes = []; s.msg = ''; s.any = false;
-      if (this.facetOver(s.f)) {
-        s.msg = `${s.f} has ${this.facetCount(s.f)} values; at most ${OB_FACET_MAX} heatmaps are drawn. ` +
-                'Choose another parameter, or untick values in the sidebar.';
-        return;
-      }
       const per = (this.viewFull() ? OB_DATA.splitPer && OB_DATA.splitPer.train : OB_DATA.per) || [];
       const figs = this.gridFigures(per), metric = this.gridMetricDef();
       const ticked = { [s.x]: this.tickedValues(s.x), [s.y]: this.tickedValues(s.y) };
-      const fv = this.tickedValues(s.f);
-      const raw = fv.map(v => obParamGrid(sw.variants.filter(t => t.params[s.f] === v), ticked, figs, s.x, s.y));
+      // Row by row: every value of f, for each value of g when it is on. A
+      // combination never run keeps its place, blank.
+      const fv = this.tickedValues(s.f), gv = s.g ? this.tickedValues(s.g) : [null];
+      const at = gv.flatMap((g, r) => fv.map((f, k) => ({ f, g, r, k })));
+      const raw = at.map(a => obParamGrid(sw.variants.filter(t => t.params[s.f] === a.f && (!s.g || t.params[s.g] === a.g)),
+                                          ticked, figs, s.x, s.y));
       // ONE colour scale across every facet.
       const vals = raw.flatMap(g => g.cells.flat()).filter(c => c.n && c[metric.key] !== null).map(c => c[metric.key]);
       const maxAbs = Math.max(0, ...vals.map(Math.abs)), nums = vals.map(v => obFacetNum(metric, v));
@@ -1411,10 +1410,15 @@ document.addEventListener('alpine:init', () => {
       // after a metric change.
       s.gen++;
       s.boxes = raw.map((g, i) => {
-        const b = this.gridBuild(g, metric, maxAbs, s.x, s.y, `${s.f}=${fv[i]} · `);
-        return { id: `${s.gen}:${fv[i]}`, key: String(fv[i]), xs: b.xs, ys: b.ys, rows: b.rows.map((row, r) => row.map((c, k) => ({
+        const a = at[i];
+        const b = this.gridBuild(g, metric, maxAbs, s.x, s.y, `${s.f}=${a.f} · ` + (s.g ? `${s.g}=${a.g} · ` : ''));
+        return { id: `${s.gen}:${i}`, key: String(a.f), area: s.g ? `${a.r + 2} / ${a.k + 2}` : 'auto', xs: b.xs, ys: b.ys, rows: b.rows.map((row, r) => row.map((c, k) => ({
           ...c, num: c.empty ? null : obFacetNum(metric, g.cells[r][k][metric.key]) }))) };
       });
+      s.heads = !s.g ? [] : [
+        ...fv.map((v, k) => ({ id: `${s.gen}:c${k}`, text: `${s.f} ${v}`, area: `1 / ${k + 2}`, row: false })),
+        ...gv.map((v, r) => ({ id: `${s.gen}:r${r}`, text: `${s.g} ${v}`, area: `${r + 2} / 1`, row: true })),
+      ];
     },
 
     /* The threshold in force: the dragged one within the range in view. */

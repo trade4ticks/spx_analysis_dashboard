@@ -202,10 +202,16 @@
     .ob-fx-ctl { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:8px 12px;
                  border-bottom:1px solid var(--border); background:var(--raised); border-radius:6px 6px 0 0; }
     .ob-fx-ctl .ob-sel { width:auto; min-width:90px; }
+    .ob-fx-second { display:inline-flex; align-items:center; gap:10px; }
     .ob-fx-ctl input[type=range] { flex:1 1 200px; min-width:140px; }
     .ob-fx-th { min-width:11ch; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
     .ob-fx-body { flex:1; min-height:0; overflow:auto; padding:14px; }
     .ob-fx-boxes { display:flex; flex-wrap:wrap; gap:12px 14px; align-items:flex-start; }
+    /* Two facets: rows x columns at fixed places, scrolling, never wrapping. */
+    .ob-fx-boxes.two { display:grid; grid-auto-columns:max-content; align-items:center; }
+    .ob-fx-row { white-space:nowrap; }
+    /* A blank cell keeps a line of text's height: a never-run facet is full size. */
+    .ob-fx-boxes.two .ob-pgrid-v:empty::before { content:'0'; visibility:hidden; }
     .ob-fx-title { font-size:13px; font-weight:600; margin:0 0 2px 3px; }
     .ob-fx .ob-pgrid th { padding:2px 4px; }
     .ob-fx .ob-pgrid td { min-width:calc(var(--fxw) * 1ch + 12px); padding:3px 4px; }
@@ -1041,7 +1047,7 @@
   </div>
 
   <!-- The facet overlay (2026-12-06): one pair's grid once per value of a
-       third parameter, from the figures the Parameter grid already has. It
+       third parameter (or per combination of a third and a fourth), from the figures the Parameter grid already has. It
        closes on Esc, on a click in the margin (pressed there too: releasing a
        slider drag out there is not a click outside) and on the ×. -->
   <template x-if="facet.open">
@@ -1066,9 +1072,20 @@
           <label class="ob-lbl" for="ob-fx-f">One heatmap per</label>
           <select id="ob-fx-f" class="ob-sel" @change="setFacet('f', $event.target.value)">
             <template x-for="p in (sweep ? sweep.params : [])" :key="p">
-              <option :value="p" :selected="facet.f === p" :disabled="!!facetOver(p)" x-text="facetOption(p)"></option>
+              <option :value="p" :selected="facet.f === p" x-text="p"></option>
             </template>
           </select>
+          <template x-if="facetable2()">
+            <span class="ob-fx-second">
+              <label class="ob-lbl" for="ob-fx-g">and per</label>
+              <select id="ob-fx-g" class="ob-sel" @change="setFacet('g', $event.target.value)">
+                <option value="" :selected="!facet.g">(off)</option>
+                <template x-for="p in facetOptions2()" :key="p">
+                  <option :value="p" :selected="facet.g === p" x-text="p"></option>
+                </template>
+              </select>
+            </span>
+          </template>
           <label class="ob-lbl" for="ob-fx-m">Metric</label>
           <select id="ob-fx-m" class="ob-sel" @change="setGridMetric($event.target.value)">
             <template x-for="mt in gridMetrics()" :key="mt.key">
@@ -1083,11 +1100,13 @@
           <button class="btn ob-fx-close" @click="closeFacets()" aria-label="Close">×</button>
         </div>
         <div class="ob-fx-body">
-          <div class="ob-dim" x-show="!!facet.msg" x-text="facet.msg"></div>
-          <div class="ob-fx-boxes" :style="{ '--fxw': facet.width }">
+          <div class="ob-fx-boxes" :class="{ two: !!facet.g }" :style="{ '--fxw': facet.width }">
+            <template x-for="h in facet.heads" :key="h.id">
+              <div class="ob-fx-title" :class="{ 'ob-fx-row': h.row, 'ob-fx-col': !h.row }" :style="{ 'grid-area': h.area }" x-text="h.text"></div>
+            </template>
             <template x-for="b in facet.boxes" :key="b.id">
-              <div class="ob-fx-box">
-                <div class="ob-fx-title" x-text="b ? b.key : ''"></div>
+              <div class="ob-fx-box" :style="{ 'grid-area': b ? b.area : 'auto' }">
+                <template x-if="!facet.g"><div class="ob-fx-title" x-text="b ? b.key : ''"></div></template>
                 <table class="ob-pgrid">
                   <thead><tr><th></th><template x-for="xv in (b ? b.xs : [])" :key="xv"><th x-text="xv"></th></template></tr></thead>
                   <tbody>
