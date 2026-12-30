@@ -1325,6 +1325,38 @@ document.addEventListener('alpine:init', () => {
       return (useZ && this.hasZ(base)) ? `${base}_z_${this.zWindow}` : base;
     },
 
+    /* A "?" note opens IN the flow and lengthens its panel. The panels beside
+     * it in the same grid row would stretch to match and resize their charts,
+     * so each is held at the height it had, measured here -- on the click,
+     * before the note is shown. `open` is the note's state BEFORE the click.
+     * Released (releaseNeighbours, from each panel's x-effect) once no note in
+     * that row is open, however it closed (the "?" or Esc). */
+    holdNeighbours(btn, open) {
+      if (open) return;
+      const sec = btn.closest('.eq-section');
+      const box = sec && sec.parentElement;
+      if (!box) return;
+      for (const el of box.children) {
+        if (el === sec || el.dataset.noteHold || el.classList.contains('note-open')) continue;
+        const h = el.getBoundingClientRect().height;
+        if (!h) continue;
+        el.style.alignSelf = 'start';
+        el.style.minHeight = h + 'px';
+        el.dataset.noteHold = '1';
+      }
+    },
+
+    releaseNeighbours(sec) {
+      const box = sec && sec.parentElement;
+      if (!box || [...box.children].some(el => el.classList.contains('note-open'))) return;
+      for (const el of box.children) {
+        if (!el.dataset.noteHold) continue;
+        el.style.alignSelf = '';
+        el.style.minHeight = '';
+        delete el.dataset.noteHold;
+      }
+    },
+
     unitsOf(col) { return eqDispUnits(this.byCol[col]); },
     dispUnits(m) { return eqDispUnits(m); },
     metricLabel(col) { const m = this.byCol[col]; return m ? eqMetricLabel(m) : col; },

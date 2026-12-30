@@ -125,10 +125,9 @@
       flex:1 1 auto; min-height:0; overflow:auto; max-height:none;
     }
 
-    /* The note is a popover over the bottom of its panel, not a block in the
-       flow. On some panels it was a third of the height, and that space is
-       space the visual should have — so it overlays rather than reflows, and
-       opening it costs the chart nothing. */
+    /* The "?" note was a popover over the bottom of its panel. It is in the
+       flow now (2026-12-30, the user's call): at readable size it covered the
+       chart it explained, and a long one scrolled inside a clipped box. */
     .eq-section-hdr {
       display:flex; align-items:center; gap:8px; flex-wrap:wrap;
       padding:6px 10px; border-bottom:1px solid var(--border);
@@ -178,7 +177,7 @@
        out to be instead of being tuned to it and drifting when the controls
        above the scatter reflow. */
     .eq-quad { display:grid; grid-template-columns:repeat(3, minmax(0,1fr));
-               grid-auto-rows:minmax(0,1fr); gap:8px; height:100%; }
+               grid-auto-rows:minmax(min-content,1fr); gap:8px; min-height:100%; }
     @media (max-width:1500px) { .eq-quad { grid-template-columns:repeat(2, minmax(0,1fr)); } }
     @media (max-width:1100px) {
       .eq-quad { grid-template-columns:minmax(0,1fr);
@@ -197,7 +196,6 @@
     .eq-quad .eq-section-sub { font-size:9px; }
     /* The rows no longer grow to fit an opened note, so the note scrolls
        inside its panel instead of being clipped by it. */
-    .eq-quad .eq-note { max-height:60%; overflow-y:auto; }
     .eq-canvas-hist    { height:260px; }
     /* Same idiom as theme.css's .panel-body canvas: absolute inside a sized
        wrapper, so Chart.js's responsive resize has a stable box to measure
@@ -376,14 +374,28 @@
        row-6 band panels, so it gets its own height. */
     .eq-oi-canvas { height:330px; }
 
+    /* The note box; its text is theme.css's .help-note. It is IN THE FLOW
+       at the foot of its panel, so an open note lengthens the panel rather
+       than covering the chart or scrolling inside a clipped box. The panels
+       around it keep their height (see the :has() rules below). */
     .eq-note {
-      position:absolute; left:0; right:0; bottom:0; z-index:20;
-      max-height:78%; overflow:auto;
       background:var(--raised); border-top:1px solid var(--border);
       border-bottom-left-radius:6px; border-bottom-right-radius:6px;
-      box-shadow:0 -6px 18px rgba(0,0,0,.45);
-      font-size:10px; color:var(--dim); padding:8px 10px; line-height:1.5;
     }
+    /* A class the page uses for chrome, set back to note size inside one. */
+    .eq-note .eq-section-sub { font-size:inherit; color:inherit; }
+    /* Only the panel whose note is open grows. Its neighbours in the same
+       row are held at the height they had (holdNeighbours / releaseNeighbours
+       in equity_iv.js) -- stretching to the taller row would resize their
+       charts, and their natural height can be well short of the row's. */
+    /* Full screen: the note sits under the chart and the panel scrolls,
+       rather than the chart being squeezed to nothing. */
+    .eq-section.fs { overflow-y:auto; }
+    .eq-section.fs > .eq-note { flex:0 0 auto; }
+    .eq-section.fs.note-open .eq-band-canvas,
+    .eq-section.fs.note-open .eq-canvas-wrap,
+    .eq-section.fs.note-open .eq-ts-wrap,
+    .eq-section.fs.note-open .eq-oi-canvas { min-height:300px !important; }
     .eq-warn { color:var(--warning); }
 
     /* ── Row 3: ticker header ───────────────────────────────────────────
@@ -658,10 +670,11 @@
 
       <!-- Scatter -->
       <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
         <div class="eq-section-hdr">
           <span class="eq-section-title">Cross-section</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -765,7 +778,7 @@
             <div class="ps-val t" style="font-size:10px">strikes/expiry</div></div>
         </div>
 
-        <div class="eq-note" x-show="note" x-cloak>
+        <div class="eq-note help-note" x-show="note" x-cloak>
           Size is <code>median_n_strikes_clean</code> — surviving strikes per fitted
           expiry, a liquidity <em>proxy</em>. This database has no volume, ADV or
           market-cap column and no sector table, so the spec's "color by sector,
@@ -799,10 +812,11 @@
 
         <!-- (a) today's distribution -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-             :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+             :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">IV level</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -812,7 +826,7 @@
           <div class="eq-ts-wrap eq-quad-canvas">
             <canvas id="eq-hist"></canvas>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             Today's distribution of ATM IV z across the universe, median
             marked. If the median ticker sits at +0.4σ, a ticker at +2.0σ is
             riding a universe-wide move rather than standing out on its own —
@@ -826,10 +840,11 @@
 
         <!-- (b) breadth over time, both tails -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-             :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+             :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Breadth</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -840,9 +855,8 @@
           <div class="eq-ts-wrap eq-quad-canvas">
             <canvas id="eq-breadth"></canvas>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="breadthNote()" x-text="breadthNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="breadthNote()" x-text="breadthNote()"></span>
             A line rather than a second histogram: the panel beside it is
             already a distribution, and repeating that form would add a shape
             rather than a fact. This one says whether TODAY'S distribution is
@@ -853,17 +867,17 @@
             The risk reversal rather than the skew, so this is wing asymmetry
             as a raw vol difference rather than the scatter's slope measured
             again in different units.
-            <span x-text="breadthSigmaNote()"
-                  style="display:block;margin-top:3px"></span>
+            <span class="help-p" x-text="breadthSigmaNote()"></span>
           </div>
         </div>
 
         <!-- (c) skew against the return -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-             :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+             :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Skew × return</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -878,7 +892,7 @@
             <canvas id="eq-gscat"></canvas>
             <div class="panel-error" x-show="gscatError" x-cloak x-text="gscatError"></div>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             The adverse-selection check at universe level: are the rich-skew
             names the ones that fell? A tight cluster with a flat y-axis is a
             different universe from a downward slope.
@@ -887,7 +901,7 @@
             ADV or market-cap column. Term state is the regime filter and the
             third axis of the same question, so it adds a dimension rather
             than decorating one.
-            <span style="display:block;margin-top:3px">
+            <span class="help-p">
               The y axis follows the page tenor. Read it as what it is:
               <span x-text="(gscat &amp;&amp; gscat.y &amp;&amp; gscat.y.description) || ''"></span>
               It runs through the PRIOR session's close, so it does not
@@ -901,10 +915,11 @@
 
         <!-- (d) term state over time, both pairs -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-             :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+             :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Contango</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -915,9 +930,8 @@
           <div class="eq-ts-wrap eq-quad-canvas">
             <canvas id="eq-termstate"></canvas>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="termNote()" x-text="termNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="termNote()" x-text="termNote()"></span>
             Two lines and a 50% rule rather than stacked pairs: contango and
             backwardation sum to the covered universe, so a stack would spend
             half the panel drawing the complement of the other half. A term
@@ -931,10 +945,11 @@
 
         <!-- (e) spot breadth, today only -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-             :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+             :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Tape</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -947,9 +962,8 @@
           <div class="eq-ts-wrap eq-quad-canvas">
             <canvas id="eq-spotb"></canvas>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="spotBNote()" x-text="spotBNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="spotBNote()" x-text="spotBNote()"></span>
             The only panel here that moves through the session. Every other
             metric on this row is either a vol reading at the selected bucket
             or — in the scatter's case — a settled daily-close series that
@@ -975,10 +989,11 @@
 
         <!-- (f) VRP breadth -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-             :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+             :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Premium</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -989,9 +1004,8 @@
           <div class="eq-ts-wrap eq-quad-canvas">
             <canvas id="eq-vrpb"></canvas>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="vrpNote()" x-text="vrpNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="vrpNote()" x-text="vrpNote()"></span>
             What share of the universe is being paid to sell vol at the page
             tenor. The LEVEL is the reading here, not the tail: 80% is a
             universe where short vol is the default and the edge is in
@@ -1008,11 +1022,12 @@
 
     <!-- ── Row 2: scanner ─────────────────────────────────────────────── -->
     <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
       <div class="eq-section-hdr">
         <span class="eq-section-title" style="cursor:pointer" @click="scanOpen = !scanOpen"
               x-text="(scanOpen ? '▾ ' : '▸ ') + 'Scanner'"></span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1161,7 +1176,7 @@
             </div>
           </div>
 
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             <span class="eq-fab" style="font-size:11px"></span>
             marks a cell whose <em>own</em> nodes the smile fit fabricated —
             <code>skew_30d_25p_atm</code> is marked when 25p@30d or atm@30d did
@@ -1175,7 +1190,7 @@
             the surface is, not a verdict on any value in the row. A name at 40%
             can still carry a perfectly real 30-day skew reading if the two nodes
             it needs both trade.
-            <span x-show="scan && scan.z_source" style="display:block;margin-top:4px">
+            <span class="help-p" x-show="scan && scan.z_source">
               A <code>_z_</code> column here is read from
               <code>equity_metrics_z</code>, which scores every snapshot against
               that ticker's 1545 daily series and excludes the scored date from
@@ -1225,10 +1240,11 @@
     <!-- ── Row 4: today, what's unusual ───────────────────────────────── -->
     <template x-if="selectedTicker">
       <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
         <div class="eq-section-hdr">
           <span class="eq-section-title">Today, what's unusual</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1272,7 +1288,7 @@
                 x-cloak>Nothing to rank — no metric has both a value and a z at this snapshot.</span>
         </div>
 
-        <div class="eq-note" x-show="note" x-cloak>
+        <div class="eq-note help-note" x-show="note" x-cloak>
           With ~600 metrics per name, this is the entry point: the server
           ranks every metric that has a value and a score, and only the top
           <span x-text="unusualLimit"></span> come back.
@@ -1284,7 +1300,7 @@
           invented, and today is never counted among the values it is being
           ranked against. Click a card to chart it.
           <span x-show="thinBaselineNote()" x-text="thinBaselineNote()"
-                class="eq-warn" style="display:block;margin-top:4px"></span>
+                class="eq-warn help-p"></span>
         </div>
       </div>
     </template>
@@ -1295,10 +1311,11 @@
 
         <!-- Rails -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Where it sits</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1374,7 +1391,7 @@
             <button class="btn" @click="addRail()">+</button>
           </div>
 
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             Outer bar is P5–P95, the box is P25–P75, the tick is the median and
             the bright mark is today. When today falls outside P5–P95 the track
             stretches to contain it rather than pinning it to the end, so a
@@ -1384,7 +1401,7 @@
             ±2σ band would be too wide on the left and too narrow on the right,
             which is the tail that matters. Extrapolated observations are
             excluded from the distribution and from today's mark.
-            <span style="display:block;margin-top:4px">
+            <span class="help-p">
               The distribution is built from
               <strong x-text="rails && rails.distribution_basis ? rails.distribution_basis.snapshot + ' daily closes' : 'daily closes'"></strong>
               over the <span x-text="histWindow.toUpperCase()"></span> window,
@@ -1397,10 +1414,11 @@
 
         <!-- Time series -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">History</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1475,14 +1493,13 @@
           <div class="panel-error" x-show="serError" x-cloak x-text="serError"
                style="margin:0 10px 8px"></div>
 
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             <span x-show="seriesCoverageNote()" x-text="seriesCoverageNote()"
-                  class="eq-warn" style="display:block"></span>
+                  class="eq-warn help-p"></span>
             <span x-show="candleDroppedText()" x-text="candleDroppedText()"
-                  class="eq-warn" style="display:block"></span>
-            <span x-show="livePointNote()" x-text="livePointNote()"
-                  style="display:block"></span>
-            <span x-show="baselineNote()" x-text="baselineNote()" style="display:block"></span>
+                  class="eq-warn help-p"></span>
+            <span class="help-p" x-show="livePointNote()" x-text="livePointNote()"></span>
+            <span class="help-p" x-show="baselineNote()" x-text="baselineNote()"></span>
             The faint grey line is the underlying, from
             <code>equity_atm.underlying_price</code> at each plotted
             (date, snapshot) — the daily view takes each session's 1545 value,
@@ -1507,10 +1524,11 @@
 
         <!-- Tent -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Tent</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1532,17 +1550,15 @@
             <div class="panel-error" x-show="tentError" x-cloak x-text="tentError"></div>
           </div>
 
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="tentNote()" x-text="tentNote()"
-                  style="display:block"></span>
-            <span x-show="tentGapNote()" x-text="tentGapNote()"
-                  style="display:block;margin-top:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="tentNote()" x-text="tentNote()"></span>
+            <span class="help-p" x-show="tentGapNote()" x-text="tentGapNote()"></span>
             <span x-show="tentSigmaNote()" x-text="tentSigmaNote()"
-                  class="eq-section-sub" style="display:block;margin-top:3px"></span>
+                  class="eq-section-sub help-p"></span>
             <span x-show="tentGhostNote()" x-text="tentGhostNote()"
-                  class="eq-section-sub" style="display:block;margin-top:3px"></span>
+                  class="eq-section-sub help-p"></span>
             <template x-for="g in (tent ? tent.geometry_problems : [])" :key="'gp-'+g">
-              <span class="eq-warn" style="display:block;margin-top:3px" x-text="g"></span>
+              <span class="eq-warn help-p" x-text="g"></span>
             </template>
             The shaded strip is where the zero-cost short usually sits — P25–P75
             solid, P5–P95 dashed — so today's marker inside or outside it is the
@@ -1556,10 +1572,11 @@
 
         <!-- Skew curve -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Skew curve</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1580,7 +1597,7 @@
             <canvas id="eq-cb-skew"></canvas>
             <div class="panel-error" x-show="cbError.skew" x-cloak x-text="cbError.skew"></div>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             IV by delta at this tenor, today against the band — or raw skew (node
             IV − forward ATM IV, vol pts) or relative skew (node IV / forward ATM
             IV − 1, %). ATM is <code>equity_atm</code> at k=0, not the 50-delta
@@ -1597,10 +1614,11 @@
 
         <!-- Term structure / skew term structure -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Term</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1635,7 +1653,7 @@
             <div class="panel-error" x-show="cbError[termKind]" x-cloak
                  x-text="cbError[termKind]"></div>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             <template x-if="termKind === 'term'">
               <span>IV by tenor, with the white dashed line the ATM term structure
                 from <code>equity_atm</code> — evaluated at k=0, not put_delta 50.</span>
@@ -1660,10 +1678,11 @@
       <div class="eq-row2">
 
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Sticky-strike vs sticky-delta</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1677,9 +1696,8 @@
             <canvas id="eq-sticky"></canvas>
             <div class="panel-error" x-show="stickyError" x-cloak x-text="stickyError"></div>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="stickyNote()" x-text="stickyNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="stickyNote()" x-text="stickyNote()"></span>
             Skew that is rich because flow bid the wings mean-reverts on its own.
             Skew that is rich because spot moved only reverts if spot bounces —
             a directional bet in disguise. Nothing else on this page separates
@@ -1688,10 +1706,11 @@
         </div>
 
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Surface grid</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1737,16 +1756,14 @@
             <div class="panel-error" x-show="gridError" x-cloak x-text="gridError"></div>
           </div>
 
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="gridDirectNote()" x-text="gridDirectNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="gridDirectNote()" x-text="gridDirectNote()"></span>
             Rows are tenors, columns are put_delta. Blue above zero, pink below —
             color is direction, centred on zero and scaled to this view's own
             range, since the views are in different units and one shared scale
             would render most of them flat. The iv view is a level and shades
             from its own low to its own high.
-            <span x-show="gridNote()" x-text="gridNote()"
-                  style="display:block;margin-top:3px"></span>
+            <span class="help-p" x-show="gridNote()" x-text="gridNote()"></span>
           </div>
         </div>
       </div>
@@ -1757,10 +1774,11 @@
       <div class="eq-row2">
 
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Path</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1823,7 +1841,7 @@
             <canvas id="eq-tscat"></canvas>
             <div class="panel-error" x-show="tscatError" x-cloak x-text="tscatError"></div>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
+          <div class="eq-note help-note" x-show="note" x-cloak>
             One dot per prior session for this ticker. Older sessions are a
             uniform dim blue — they are context, not individually readable —
             and the most recent 10 run faint to bright pink, with today
@@ -1834,10 +1852,11 @@
         </div>
 
         <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
           <div class="eq-section-hdr">
             <span class="eq-section-title">Spot–vol</span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1852,9 +1871,8 @@
             <canvas id="eq-svol"></canvas>
             <div class="panel-error" x-show="svolError" x-cloak x-text="svolError"></div>
           </div>
-          <div class="eq-note" x-show="note" x-cloak>
-            <span x-show="svolNote()" x-text="svolNote()"
-                  style="display:block;margin-bottom:3px"></span>
+          <div class="eq-note help-note" x-show="note" x-cloak>
+            <span class="help-p" x-show="svolNote()" x-text="svolNote()"></span>
             Today is hollow because it is a part-session move measured against
             overnight moves — shown on the cloud, excluded from the fit.
           </div>
@@ -1865,11 +1883,12 @@
     <!-- ── Row 9: open interest, collapsed ────────────────────────────── -->
     <template x-if="selectedTicker">
       <div class="eq-section" x-data="{ fs:false, note:false }"
-           :class="{fs: fs}" @keydown.escape.window="fs = false; note = false">
+           :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
+           @keydown.escape.window="fs = false; note = false">
         <div class="eq-section-hdr">
           <span class="eq-section-title" style="cursor:pointer" @click="toggleOi()"
                 x-text="(oiOpen ? '▾ ' : '▸ ') + 'Open interest'"></span>
-            <span class="eq-help" :class="{on: note}" @click="note = !note"
+            <span class="eq-help" :class="{on: note}" @click="holdNeighbours($el, note); note = !note"
                   title="Why this panel is built the way it is">?</span>
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
@@ -1960,18 +1979,16 @@
               <div class="panel-error" x-show="oiError" x-cloak x-text="oiError"></div>
             </div>
 
-            <div class="eq-note" x-show="note" x-cloak>
-              <span x-show="oiNote" x-text="oiNote" class="eq-warn"
-                    style="display:block;margin-bottom:3px"></span>
-              <span x-show="oiRefNote()" x-text="oiRefNote()"
-                    style="display:block;margin-bottom:3px"></span>
+            <div class="eq-note help-note" x-show="note" x-cloak>
+              <span x-show="oiNote" x-text="oiNote" class="eq-warn help-p"></span>
+              <span class="help-p" x-show="oiRefNote()" x-text="oiRefNote()"></span>
               Served by the existing chain endpoints under
               <code>/api/ticker-analysis/chain/</code> — the same data the Ticker
               Analysis page renders, not a second copy. That store is keyed on
               <code>daily_features</code> dates and does not cover every ticker in
               this IV universe, so a name with no chain history says so rather
               than drawing an empty panel.
-              <span style="display:block;margin-top:3px">
+              <span class="help-p">
                 Three dashed reference lines: white spot, blue the OI-weighted
                 average call strike, pink the OI-weighted average put strike.
                 All three come from this chart's own payload, so nothing has to
@@ -1982,12 +1999,12 @@
                 largest strike is often one old expiry, while the weighted
                 average says where positioning actually sits.
               </span>
-              <span x-show="oiTab === 'doi'" style="display:block;margin-top:3px">
+              <span class="help-p" x-show="oiTab === 'doi'">
                 Signed: blue is a build, pink an unwind. Change is where
                 positioning shows up — level is largely a function of how long a
                 strike has been listed.
               </span>
-              <span x-show="oiTab === 'flow'" style="display:block;margin-top:3px">
+              <span class="help-p" x-show="oiTab === 'flow'">
                 Strikes down the side, sessions across, dot size by magnitude and
                 color by sign, with the white line the spot path. This is the
                 one that shows whether large-OI strikes mattered, because it puts

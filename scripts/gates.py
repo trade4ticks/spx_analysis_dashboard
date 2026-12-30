@@ -173,6 +173,8 @@ GATES = [
        note="raw/relative skew labels, units, pivot, display-unit filters"),
     _s("check_eq_pickers_ui.py", can_skip=True,
        note="family/metric pickers agree; scatter cluster tooltip headings"),
+    _s("check_help_notes_ui.py", can_skip=True,
+       note='"?" help notes: shared style, not clipped, cover no chart'),
     # The grid's z is the pipeline's estimator, computed in Python so it can
     # be held to the pipeline's own functions (lifted from the Open_Interest
     # checkout; that part SKIPs without it) with no database.
@@ -386,6 +388,7 @@ COVERS = {
     "check_tenor_retarget":      [(r"retarget cases : (\d+)", 20)],                 # 27
     "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 850)],       # 1,140 (2026-12-30)
     "check_eq_pickers_ui":       [(r"equity IV pickers UI: (\d+) assertions", 125)],  # 169 (2026-12-30)
+    "check_help_notes_ui":       [(r"help notes UI: (\d+) assertions", 200)],      # 279 (2026-12-30)
     "check_grid_z":              [(r"grid z checks: (\d+)", 700)],                  # 937 (2026-12-30)
     "check_grid_z_parity":       [(r"parity selftest: (\d+) assertions", 15)],    # 20
     "check_curve_band":          [(r"curve band checks: (\d+)", 350)],             # 479 (2026-12-30)

@@ -672,3 +672,25 @@ input[type=range]::-moz-range-thumb {
 .sig-detail-table td.pos     { color:#3498db; }
 .sig-detail-table td.neg     { color:#e84393; }
 .sig-detail-table td.small-n { color:var(--dim); }
+
+/* ── Expandable "?" help bodies ───────────────────────────────────────────
+   One look for every help panel opened by a "?" button, on every page that
+   has them (Equity IV, Equities Scalp). Pages keep their own box (where it
+   sits, its border and background); the TEXT is set here, so a 10px grey
+   note on one page and a 10.5px one on another cannot drift apart again.
+   #D5D5D5 on the dark panel grounds is well above WCAG AA for body text. */
+.help-note {
+  font-size: 14px;
+  line-height: 1.6;
+  font-weight: 400;
+  color: #D5D5D5;
+  padding: 14px 16px;
+}
+/* A paragraph inside a note. Notes are written as running text with block
+   spans for later paragraphs; this is their spacing. */
+.help-note .help-p,
+.help-note p { display: block; margin: 0.7em 0 0; }
+.help-note > .help-p:first-child,
+.help-note > p:first-child { margin-top: 0; }
+.help-note b, .help-note strong { color: #F0F0F0; font-weight: 600; }
+.help-note code { font-size: 13px; }

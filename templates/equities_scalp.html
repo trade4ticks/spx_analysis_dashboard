@@ -411,12 +411,11 @@
     }
     .sc-help:hover { color:var(--text); border-color:var(--muted); }
     .sc-help.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+    /* The note box; its text is theme.css's .help-note. */
     .sc-note {
-      font-size:10.5px; color:var(--muted); line-height:1.65;
       background:var(--bg); border:1px solid var(--border);
-      border-radius:4px; padding:7px 9px; max-width:78ch;
+      border-radius:4px; max-width:78ch;
     }
-    .sc-note b { color:var(--text); }
 
     .sc-pick { cursor:pointer; border-bottom:1px dotted var(--border); }
     .sc-pick:hover { color:var(--accent); border-bottom-color:var(--accent); }
@@ -586,16 +585,16 @@
                   <span x-text="fmtFilter(k, range(k).min)"></span>
                   <span x-text="fmtFilter(k, range(k).max)"></span>
                 </div>
-                <div class="sc-note" x-show="openNote === k" x-cloak>
+                <div class="sc-note help-note" x-show="openNote === k" x-cloak>
                   <div>
                     <b x-text="filterNote(k).label"></b>
                     <span class="sc-tag"
                           :class="{warn: filterNote(k).source === 'dashboard'}"
                           x-text="filterSourceTag(k)"></span>
                   </div>
-                  <div style="margin-top:4px" x-show="filterNote(k).why" x-cloak
+                  <div class="help-p" x-show="filterNote(k).why" x-cloak
                        x-text="filterNote(k).why"></div>
-                  <div style="margin-top:4px" x-show="filterNote(k).definition"
+                  <div class="help-p" x-show="filterNote(k).definition"
                        x-cloak>
                     <a class="sc-metric-link" :href="filterNote(k).href"
                        target="_blank" rel="noopener"
@@ -613,13 +612,13 @@
               </div>
             </template>
           </div>
-          <div class="sc-note" x-show="openNote === 'filters'" x-cloak
+          <div class="sc-note help-note" x-show="openNote === 'filters'" x-cloak
                style="margin-top:10px">
             The pipeline computes and stores every symbol regardless of whether
             it passes. Moving a slider re-queries; rows for names that fail are
             still in the database, and they are the only data that can say
             whether a threshold is set in the right place.
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               Spread in <b>bps</b> is the primary screen. Ten cents on a $100
               stock and ten cents on a $1,000 stock are the same cents and a
               tenth of the opportunity; the cents floor stays as a backstop
@@ -949,11 +948,11 @@
               </span>
             </template>
           </div>
-          <div class="sc-note" x-show="openNote === 'cand'" x-cloak
+          <div class="sc-note help-note" x-show="openNote === 'cand'" x-cloak
                style="margin-top:6px">
             Counts above are rows excluded by each threshold; a row failing two
             is counted in both.
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               <b>vs trades</b> adds the trade-price noise and ratio beside the
               midpoint ones. Four of the five noise variants are built on quote
               midpoints, and on a thin book the midpoint moves when a small
@@ -962,7 +961,7 @@
               while the stock barely moved. Where the two ratios disagree
               sharply, the book is flickering rather than the price moving.
             </span>
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               Every column header carries its metric name and definition on
               hover; the column chooser lists all 232.
             </span>
@@ -1525,7 +1524,7 @@
             property of the data.
           </div>
 
-          <div class="sc-note" x-show="openNote === 'geom'" x-cloak
+          <div class="sc-note help-note" x-show="openNote === 'geom'" x-cloak
                style="margin-top:8px">
             <b>Colour is TRIP COUNT, not profit.</b>
             Profit splits the traded names into groups that do not correspond
@@ -1533,7 +1532,7 @@
             abandoned because it was miserable to trade would sit beside one
             traded 226 times, and a name is pink for one bad trade out of
             eight.
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               No ticker was ever abandoned for losing money. They were
               abandoned because bounciness, fillability and volume together
               made them untradeable — and that judgement was voted with
@@ -1541,7 +1540,7 @@
               in the data.
             </span>
             <!-- The caveat, stated on the panel rather than assumed. -->
-            <span style="display:block; margin-top:6px; color:#e84393">
+            <span class="help-p" style="color:#e84393">
               <b>These bands are a judgement, not a measurement.</b>
               A name dropped after two minutes because it looked bouncy
               records an instinct rather than a measured property. It is still
@@ -1549,14 +1548,14 @@
               bands may be predicting the instinct, and that is a different
               claim from predicting tradeability.
             </span>
-            <span style="display:block; margin-top:6px">
+            <span class="help-p">
               <b>Scales.</b> Log by default, linear automatically for a
               column whose units are a share — a 0–1 fraction on a log axis
               puts most of its range in the last tenth. Both are overridable
               per axis. On a log axis a zero cannot be drawn, so rows at
               exactly zero drop from <em>that</em> axis only.
             </span>
-            <span style="display:block; margin-top:6px">
+            <span class="help-p">
               <b>Constant-ratio lines</b> appear only when both axes carry the
               same units and both are logarithmic. Spread bps over noise bps
               is a ratio; a share over a rate is not, and a diagonal drawn
@@ -2215,13 +2214,13 @@
         </div>
 
         <div class="sc-panel-body" x-show="openNote === 'health'" x-cloak>
-          <div class="sc-note">
+          <div class="sc-note help-note">
             <b>What this is for.</b> A fetch once returned only Nasdaq's
             prints — missing NYSE, ARCA, BATS, EDGX and IEX — and the only
             symptom was trades/min reading 37% low. It took an hour to
             diagnose, and once the nightly job runs unattended it will happen
             again with nobody looking for it. One red row is the whole point.
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               There is deliberately no distinct-exchange-code column:
               <code>fetch.py</code> already refuses any symbol-day under its
               minimum and does not write it, so a Nasdaq-only pull cannot
@@ -2229,7 +2228,7 @@
               prevents. What surfaced the problem was a RATE moving against
               its own history, so that is what this watches.
             </span>
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               <b>Not every column can flag.</b> unidentified-venue share sits
               near 0.0001, where a percentage change is arithmetic rather than
               information — 0.0001 to 0.0006 is +516%. Its level is still
@@ -2237,7 +2236,7 @@
               had gone stale; it just cannot raise an alarm. Any column whose
               baseline falls below the minimum is suppressed the same way.
             </span>
-            <span style="display:block; margin-top:4px">
+            <span class="help-p">
               Each session is scored against the ones <em>before</em> it and
               never itself — a bad day inside its own baseline partly excuses
               itself, and at ten sessions one outlier moves the median it is

@@ -1690,6 +1690,27 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
   measure), `check_curve_band` (the handler's REAL SQL on DuckDB vs numpy
   percentiles; also the grid's spine SQL and z on a real engine).
 
+## "?" help notes: one style, in the flow (2026-12-30)
+
+Every expandable help body opened by a "?" button — Equity IV (19 panels,
+`.eq-note`) and Equities Scalp (5, `.sc-note`) — wears `.help-note` from
+`theme.css`: 14px, `#D5D5D5`, line-height 1.6, weight 400, 14px/16px padding,
+paragraphs as `.help-p` (0.7em apart). The page classes keep only the box.
+**Equity IV's note is IN THE FLOW now** (it was an absolute overlay over the
+bottom of its panel — the user's call: at readable size it covered the chart
+and scrolled inside a clipped box). The panel grows; its NEIGHBOURS in the
+same grid row are held at their pre-open height (`holdNeighbours` on the "?"
+click, measured before the note shows; `releaseNeighbours` from each panel's
+`x-effect`, so Esc releases too) — stretching would resize their charts. The
+quad's rows are `minmax(min-content, 1fr)` with `min-height:100%` so an open
+note in a small panel grows its row instead of overflowing. Full screen
+scrolls. Hover tooltips (`title`, ⓘ) are not these notes and are untouched.
+Gate: `check_help_notes_ui` (Edge: computed style on both pages; each Equity
+IV note opened by click — not clipped, inside its panel, covers no canvas,
+neighbours keep their height, collapses and releases, Esc).
+`equity_iv_help_audit.md` (repo root) is the 2026-12-30 content audit, for
+the user's review; no help TEXT has been changed.
+
 ## The topbar nav: six categories (2026-09-24)
 
 One partial, `templates/_nav.html`, included by all 17 page templates — it is
