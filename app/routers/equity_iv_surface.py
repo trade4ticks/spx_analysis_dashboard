@@ -43,7 +43,9 @@ from datetime import date as date_type
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.db import get_oi_pool
-from app.metrics_config import BASELINE_SNAPSHOT, BASELINE_MIN_N
+from app.metrics_config import (
+    BASELINE_SNAPSHOT, BASELINE_MIN_N, MIN_IV_DENOMINATOR, Z_MIN_OBS, Z_WINDOWS,
+)
 from app.routers.equity_iv import (
     ATM_TABLE, METRICS_TABLE, _catalog, _entry, _expr, _extrap_expr,
     _first_live, _from_clause, _jsonable, _meta, _needs_z, _resolve_slice,
@@ -845,7 +847,97 @@ async def sticky_strike(
 
 # ── Row 7: the surface grid ─────────────────────────────────────────────────
 
-GRID_VIEWS = ("iv", "z_iv", "iv_minus_atm", "z_iv_minus_atm", "chg_1d", "chg_5d")
+GRID_VIEWS = ("iv", "iv_minus_atm", "iv_rel_atm",
+              "z_iv", "z_iv_minus_atm", "z_iv_rel_atm",
+              "chg_1d", "chg_5d")
+
+# view -> the per-node quantity it shows (or scores). `iv_minus_atm` keeps its
+# name: it is raw skew, and the page's default view and any link to it hold
+# that identifier.
+GRID_MEASURE = {"iv": "iv", "z_iv": "iv",
+                "iv_minus_atm": "raw", "z_iv_minus_atm": "raw",
+                "iv_rel_atm": "rel", "z_iv_rel_atm": "rel"}
+
+# equity_atm carries no extrapolation flag; the pipeline uses the 50-delta
+# node's flag as its proxy (metrics_compute.ATM_PROXY_NODE), and so does this.
+ATM_PROXY_NODE = 50
+
+
+def _finite(v):
+    """Anything -> a finite float, or None. The pipeline's metrics_compute._f."""
+    if v is None:
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def grid_measure(kind: str, iv, atm):
+    """One node's value, exactly as the pipeline computes the stored metric.
+
+    iv   the node's IV                          (iv_{t}d_{x})
+    raw  node IV − forward ATM IV               (skew_raw_{t}d_{x}_atm)
+    rel  node IV / forward ATM IV − 1, NULL when the ATM IV is below
+         MIN_IV_DENOMINATOR                     (skew_rel_{t}d_{x}_atm)
+
+    `atm` is ALWAYS the ATM of the same (date, snapshot, dte) as the node --
+    a historical node is normalised by its own contemporaneous ATM, never by
+    today's. Mirrors metrics_compute._skew_spreads operation for operation, so
+    the grid and the stored columns agree bit for bit at the shared nodes.
+    """
+    iv = _finite(iv)
+    if iv is None:
+        return None
+    if kind == "iv":
+        return iv
+    atm = _finite(atm)
+    if atm is None:
+        return None
+    if kind == "raw":
+        return _finite(iv - atm)
+    return _finite(iv / atm - 1.0) if atm >= MIN_IV_DENOMINATOR else None
+
+
+def grid_window_stats(series, window: int):
+    """(mean, sample stdev) of one trailing window, or None.
+
+    A transcription of the pipeline's metrics_store.window_stats -- the ONE
+    estimator behind every stored z -- so the grid is not a second one.
+    `series` is the window's rows, NULLs in: they count toward the 63 / 252
+    rows and not toward the valid-observation minimum.
+    """
+    vals = [v for v in series if v is not None]
+    if len(vals) < max(Z_MIN_OBS[window], BASELINE_MIN_N):
+        return None
+    m = sum(vals) / len(vals)
+    var = sum((v - m) ** 2 for v in vals) / (len(vals) - 1)
+    sd = var ** 0.5
+    return (m, sd) if sd > 1e-12 else None
+
+
+def grid_baselines(hist_rows, spine, kind: str, window: int) -> dict:
+    """{(dte, put_delta): (stats-or-None, n_valid)} over the date spine.
+
+    `spine` is the window's trade_dates, ascending -- equity_metrics' last
+    `window` baseline rows before the scored date, which is the row sequence
+    the pipeline's window is. A node absent on a spine date is a NULL in that
+    node's window, never a reason to reach further back. Extrapolated history
+    is included, as in the stored metrics.
+    """
+    pos = {d: i for i, d in enumerate(spine)}
+    series: dict = {}
+    for r in hist_rows:
+        if r["dte"] is None or r["trade_date"] not in pos:
+            continue
+        key = (int(r["dte"]), int(r["put_delta"]))
+        arr = series.get(key)
+        if arr is None:
+            arr = series[key] = [None] * len(spine)
+        arr[pos[r["trade_date"]]] = grid_measure(kind, r["iv"], r.get("atm_iv"))
+    return {k: (grid_window_stats(v, window), sum(x is not None for x in v))
+            for k, v in series.items()}
 
 
 @router.get("/surface-grid")
@@ -856,80 +948,100 @@ async def surface_grid(
     snapshot:             str  = Query(None),
     window:               str  = Query("1y"),
     exclude_extrapolated: bool = Query(True),
+    z_window:             int  = Query(63),
     pool=Depends(get_oi_pool),
 ):
     """DTE rows x delta columns, read straight off equity_surface.
 
     views:
       iv              the raw surface
-      z_iv            z of the raw surface
-      iv_minus_atm    the SHAPE view, and the default (labelled "Skew")
-      z_iv_minus_atm  z of that spread
+      iv_minus_atm    raw skew: node IV − forward ATM IV (the default)
+      iv_rel_atm      relative skew: node IV / forward ATM IV − 1
+      z_iv, z_iv_minus_atm, z_iv_rel_atm
+                      each of those scored against the node's own history
       chg_1d          today minus the prior session, per node
       chg_5d          today minus five sessions back, per node
 
-    iv_minus_atm is the default because z-scoring a cell's own IV makes the
-    grid light up together whenever vol is high or low — every cell moves with
-    the level, so that view is largely an expensive ATM IV readout. Scoring the
-    SPREAD to ATM removes the level and leaves shape.
+    The ATM anchor is equity_atm at k=0 of the SAME (date, snapshot, dte),
+    never put_delta 50. At the stored tenors and the 10/25/75/90 nodes the
+    three base views ARE iv_{t}d_{x}, skew_raw_{t}d_{x}_atm and
+    skew_rel_{t}d_{x}_atm.
 
-    z_iv is offered anyway, on request: "is the whole surface rich" is a real
-    question, and the answer to it being a uniformly-lit grid is informative
-    once you know that is what the view does. The two sit side by side so the
-    comparison is one click.
+    THE z IS THE PIPELINE'S ESTIMATOR (metrics_store.window_stats), so a cell
+    on a stored node reads the stored z:
+      - the window is the ticker's last `z_window` (63 | 252) 15:45 rows in
+        equity_metrics strictly before the scored date -- ROWS, NULLs counted,
+        independent of the History window (`window`), which no longer reaches
+        the grid at all;
+      - at least 21 / 63 valid observations (and BASELINE_MIN_N), sample
+        stdev, NULL when the stdev is at or below 1e-12;
+      - extrapolated history INCLUDED, as in the stored metrics -- the
+        extrapolation toggle marks cells, it never changes a baseline;
+      - each historical node normalised by its own contemporaneous ATM.
+    The arithmetic runs here in Python, over one bounded fetch (<= 252 dates),
+    so it is the same float operations as the pipeline and can be tested
+    without a database. scripts/check_grid_z_parity.py --live holds it to the
+    stored columns.
 
-    The ATM anchor is equity_atm at k=0, never put_delta 50. They are not the
-    same node and the difference is exactly the quantity being measured.
-
-    The z window follows the page rule: prior sessions at the daily close, and
-    a cell whose window is thinner than BASELINE_MIN_N returns null rather
-    than a confident number off a handful of observations.
+    Extrapolation: an IV / change cell carries its node's flag; a raw or
+    relative skew cell is flagged when EITHER input is -- the node, or ATM by
+    its 50-delta proxy -- which is how the stored skew metrics are flagged.
     """
     if not pool:
         return {"error": "OI database not configured", "cells": []}
     if view not in GRID_VIEWS:
         raise HTTPException(400, f"view must be one of {', '.join(GRID_VIEWS)}")
+    if z_window not in Z_WINDOWS:
+        raise HTTPException(400, f"z_window must be one of {Z_WINDOWS}, got {z_window}")
 
     ax = await _axes(pool, ticker)
-    keep = " AND NOT s.extrapolated" if exclude_extrapolated else ""
+    kind = GRID_MEASURE.get(view)
+    is_z = view.startswith("z_")
+    spine = []
 
     async with pool.acquire() as conn:
         d, snap = await _resolve_slice(conn, date, snapshot)
-        start = _window_start(d, window)
+        start = _window_start(d, window)      # echoed only; the grid's z ignores it
 
-        join_atm = (f"JOIN {ATM_TABLE} a ON a.ticker = s.ticker "
-                    f"AND a.trade_date = s.trade_date "
-                    f"AND a.snapshot = s.snapshot AND a.dte = s.dte")
-
+        # LEFT JOIN: a node with no ATM row is still a node (its IV and its IV
+        # z exist; only the two skew views need the anchor).
         rows = await conn.fetch(
             f"SELECT s.dte, s.put_delta, s.iv, s.strike, s.extrapolated, "
             f"       s.dte_actual, a.atm_iv, a.underlying_price AS spot "
-            f"FROM {SURFACE_TABLE} s {join_atm} "
+            f"FROM {SURFACE_TABLE} s "
+            f"LEFT JOIN {ATM_TABLE} a ON a.ticker = s.ticker "
+            f"  AND a.trade_date = s.trade_date AND a.snapshot = s.snapshot "
+            f"  AND a.dte = s.dte "
             f"WHERE s.ticker = $1 AND s.trade_date = $2 AND s.snapshot = $3 "
             f"ORDER BY s.dte, s.put_delta",
             ticker, d, snap,
         )
 
         stats = {}
-        if view in ("z_iv", "z_iv_minus_atm"):
-            scored = "s.iv" if view == "z_iv" else "(s.iv - a.atm_iv)"
-            sargs  = [ticker, BASELINE_SNAPSHOT, d]
-            swhere = "s.ticker = $1 AND s.snapshot = $2 AND s.trade_date < $3"
-            if start:
-                sargs.append(start)
-                swhere += f" AND s.trade_date >= ${len(sargs)}"
-            srows = await conn.fetch(
-                f"SELECT s.dte, s.put_delta, "
-                f"       avg({scored}) AS mu, "
-                f"       stddev_samp({scored}) AS sd, "
-                f"       count({scored}) AS n "
-                f"FROM {SURFACE_TABLE} s {join_atm} "
-                f"WHERE {swhere}{keep} "
-                f"GROUP BY s.dte, s.put_delta",
-                *sargs,
+        if is_z:
+            # The spine FIRST, bounded, then the nodes joined onto it: a date
+            # whose surface is missing stays in the window as NULLs instead of
+            # letting the window slide back to an older observation.
+            atm_sel  = ", a.atm_iv" if kind != "iv" else ""
+            atm_join = (f"LEFT JOIN {ATM_TABLE} a ON a.ticker = $1 "
+                        f"  AND a.trade_date = sp.trade_date AND a.snapshot = $2 "
+                        f"  AND a.dte = s.dte " if kind != "iv" else "")
+            hist = await conn.fetch(
+                f"WITH spine AS ("
+                f"  SELECT trade_date FROM {METRICS_TABLE} "
+                f"  WHERE ticker = $1 AND snapshot = $2 AND trade_date < $3 "
+                f"  ORDER BY trade_date DESC LIMIT $4"
+                f") "
+                f"SELECT sp.trade_date, s.dte, s.put_delta, s.iv{atm_sel} "
+                f"FROM spine sp "
+                f"LEFT JOIN {SURFACE_TABLE} s ON s.ticker = $1 "
+                f"  AND s.trade_date = sp.trade_date AND s.snapshot = $2 "
+                f"{atm_join}"
+                f"ORDER BY sp.trade_date",
+                ticker, BASELINE_SNAPSHOT, d, z_window,
             )
-            stats = {(int(r["dte"]), int(r["put_delta"])):
-                     (r["mu"], r["sd"], int(r["n"] or 0)) for r in srows}
+            spine = sorted({r["trade_date"] for r in hist})
+            stats = grid_baselines(hist, spine, kind, z_window)
 
         prior = {}
         if view in ("chg_1d", "chg_5d"):
@@ -954,36 +1066,49 @@ async def surface_grid(
         else:
             ref_date = None
 
-    cells, n_thin, actual = [], 0, {}
+    # The ATM proxy flag per tenor, from today's 50-delta node.
+    atm_ex = {int(r["dte"]): bool(r["extrapolated"]) for r in rows
+              if int(r["put_delta"]) == ATM_PROXY_NODE}
+    min_obs = max(Z_MIN_OBS[z_window], BASELINE_MIN_N)
+
+    cells, n_thin, n_flat, actual = [], 0, 0, {}
     for r in rows:
         key = (int(r["dte"]), int(r["put_delta"]))
-        iv  = None if r["iv"] is None else float(r["iv"])
-        atm = None if r["atm_iv"] is None else float(r["atm_iv"])
-        ex  = bool(r["extrapolated"])
+        iv  = _finite(r["iv"])
+        atm = _finite(r["atm_iv"])
+        ex_node = bool(r["extrapolated"])
+        ex_atm  = atm_ex.get(key[0], False)
+        n_valid = None
 
-        if view == "iv":
-            v = iv
-        elif view == "iv_minus_atm":
-            v = None if (iv is None or atm is None) else iv - atm
-        elif view in ("z_iv", "z_iv_minus_atm"):
-            mu, sd, n = stats.get(key, (None, None, 0))
-            spread = iv if view == "z_iv" else (
-                None if (iv is None or atm is None) else iv - atm)
-            if spread is None or mu is None or not sd or n < BASELINE_MIN_N:
-                v = None
-                if spread is not None and n and n < BASELINE_MIN_N:
-                    n_thin += 1
-            else:
-                v = (spread - float(mu)) / float(sd)
-        else:
+        if view in ("chg_1d", "chg_5d"):
             p = prior.get(key)
             v = None if (iv is None or p is None) else iv - float(p)
+        elif not is_z:
+            v = grid_measure(kind, iv, atm)
+        else:
+            today = grid_measure(kind, iv, atm)
+            st, n_valid = stats.get(key, (None, 0))
+            if today is None:
+                v = None
+            elif st is None:
+                v = None
+                if n_valid < min_obs:
+                    n_thin += 1
+                else:
+                    n_flat += 1
+            else:
+                v = (today - st[0]) / st[1]
 
-        cells.append({
+        skewish = kind in ("raw", "rel")
+        cell = {
             "dte": key[0], "put_delta": key[1], "v": v, "iv": iv, "atm_iv": atm,
             "strike": None if r["strike"] is None else float(r["strike"]),
-            "extrap": ex,
-        })
+            "extrap": ex_node or (skewish and ex_atm),
+            "extrap_node": ex_node, "extrap_atm": ex_atm,
+        }
+        if is_z:
+            cell["n"] = n_valid
+        cells.append(cell)
         if r["dte_actual"] is not None:
             actual.setdefault(key[0], float(r["dte_actual"]))
 
@@ -1007,15 +1132,21 @@ async def surface_grid(
 
     return {
         "ticker": ticker, "date": str(d), "snapshot": snap,
-        "view": view, "window": window,
+        "view": view, "window": window, "z_window": z_window,
         "dtes": ax["dtes"], "deltas": ax["deltas"],
         "rows": row_meta,
         "cells": cells,
         "reference_date": _jsonable(ref_date),
         "n_thin_baseline": n_thin,
+        "n_flat_baseline": n_flat,
         "exclude_extrapolated": bool(exclude_extrapolated),
         "basis": {"snapshot": BASELINE_SNAPSHOT, "through": "prior session",
-                  "from": _jsonable(start), "min_n": BASELINE_MIN_N},
+                  "z_window": z_window, "min_obs": min_obs,
+                  "spine_rows": len(spine),
+                  "spine_from": _jsonable(spine[0]) if spine else None,
+                  "spine_to": _jsonable(spine[-1]) if spine else None,
+                  "extrapolated_history": "included",
+                  "from": _jsonable(start)},
     }
 
 

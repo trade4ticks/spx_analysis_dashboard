@@ -556,25 +556,35 @@ const EQ_GRID_VIEWS = [
   // out multiplied by 100 — a z of -1.24 rendered as -124. A view that
   // cannot be added without also declaring its units cannot repeat that.
   //
-  //   'z'    a z-score. Plain number, one decimal.
-  //   'pt'   a vol quantity in decimal form, rendered as vol points.
-  //   'pt0'  the same, to whole points.
-  { k: 'iv_minus_atm',   label: 'Skew', fmt: 'pt',
-    hint: 'Wing IV minus ATM IV, per node. The shape view. Anchored on ' +
-          'equity_atm at k=0, not put_delta 50.' },
-  { k: 'z_iv_minus_atm', label: 'z of Skew', fmt: 'z',
-    hint: 'That spread scored against prior sessions at the daily close.' },
-  { k: 'iv',             label: 'raw IV', fmt: 'pt0',
+  //   'iv'   an IV level in decimal form, shown in % to two decimals
+  //   'pts'  a signed vol spread, vol points to two decimals
+  //   'pct'  a signed ratio − 1, % to two decimals
+  //   'z'    a z-score, signed, two decimals
+  //   'pt'   a vol change, vol points to one decimal (the 1d / 5d views,
+  //          unchanged)
+  // `unit` is the grid heading's; cells carry numbers only.
+  { k: 'iv',             label: 'iv', fmt: 'iv', unit: 'implied vol, %',
     hint: 'The surface as fitted.' },
-  { k: 'z_iv',           label: 'z of raw IV', fmt: 'z',
+  { k: 'iv_minus_atm',   label: 'raw skew', fmt: 'pts', unit: 'node iv − forward atm iv, vol pts',
+    hint: 'Node IV minus forward ATM IV, per node. The shape view. Anchored on ' +
+          'equity_atm at k=0, not put_delta 50.' },
+  { k: 'iv_rel_atm',     label: 'relative skew', fmt: 'pct', unit: 'node iv / forward atm iv − 1, %',
+    hint: 'Node IV over forward ATM IV, minus one: the spread as a share of ' +
+          'the vol level, so it compares across vol regimes.' },
+  { k: 'z_iv',           label: 'z iv', fmt: 'z', unit: 'z-score',
     hint: 'Every cell moves with the vol level, so this view tends to light ' +
           'up or go dark all at once — which answers "is the whole surface ' +
           'rich" rather than "what shape is it". It is NOT a restatement of ' +
-          'raw IV: a node can carry high IV and a low z, because it is ' +
+          'IV: a node can carry high IV and a low z, because it is ' +
           'usually even higher.' },
-  { k: 'chg_1d',         label: '1d change', fmt: 'pt',
+  { k: 'z_iv_minus_atm', label: 'z raw skew', fmt: 'z', unit: 'z-score',
+    hint: 'Raw skew scored against the node\'s own history at the daily close.' },
+  { k: 'z_iv_rel_atm',   label: 'z relative skew', fmt: 'z', unit: 'z-score',
+    hint: 'Relative skew scored against the node\'s own history, each past ' +
+          'day normalised by that day\'s own ATM.' },
+  { k: 'chg_1d',         label: '1d change', fmt: 'pt', unit: 'iv change, vol pts',
     hint: 'Against the prior close, per node.' },
-  { k: 'chg_5d',         label: '5d change', fmt: 'pt',
+  { k: 'chg_5d',         label: '5d change', fmt: 'pt', unit: 'iv change, vol pts',
     hint: 'Against five closes back, per node.' },
 ];
 
@@ -4207,7 +4217,7 @@ document.addEventListener('alpine:init', () => {
       this.gridLoading = true; this.gridError = '';
       try {
         const j = await eqGetJson('/api/equity-iv/surface-grid?'
-          + this._sq({ view: this.gridView }));
+          + this._sq({ view: this.gridView, z_window: this.zWindow }));
         if (j.error) { this.gridError = j.error; this.grid = null; }
         else {
           this.grid = j;
@@ -4242,6 +4252,8 @@ document.addEventListener('alpine:init', () => {
       if (!this.grid) return [0, 1];
       const vs = this.grid.cells.map(c => c.v).filter(v => v != null);
       if (!vs.length) return [0, 1];
+      // IV is a level: a sequential ramp over its own range. Every other view
+      // is signed and centred on zero.
       if (this.gridView === 'iv') return [Math.min(...vs), Math.max(...vs)];
       const m = Math.max(...vs.map(Math.abs));
       return [-m, m];
@@ -4315,13 +4327,34 @@ document.addEventListener('alpine:init', () => {
     gridText(c) {
       if (!c || c.v == null) return '';
       const f = this.gridFmt();
-      if (f === 'z')   return c.v.toFixed(1);
-      if (f === 'pt0') return (c.v * 100).toFixed(0);
+      // Signed views say + explicitly; a rounded zero is never "-0.00".
+      const signed = x => { const t = x.toFixed(2); return t === '-0.00' ? '0.00' : (x > 0 ? '+' + t : t); };
+      if (f === 'iv')  return (c.v * 100).toFixed(2);
+      if (f === 'pts' || f === 'pct') return signed(c.v * 100);
+      if (f === 'z')   return signed(c.v);
       return (c.v * 100).toFixed(1);
     },
 
     /** Units for the tooltip, so a z is never read as vol points. */
-    gridUnits() { return this.gridFmt() === 'z' ? 'σ' : 'vol pts'; },
+    gridUnits() {
+      const f = this.gridFmt();
+      return f === 'z' ? 'σ' : (f === 'iv' || f === 'pct') ? '%' : 'vol pts';
+    },
+
+    /** The grid heading: what the numbers are, in what units, and for a z,
+     *  against what -- so the cells can carry numbers alone. */
+    gridHeading() {
+      const hit = EQ_GRID_VIEWS.find(v => v.k === this.gridView);
+      if (!hit) return '';
+      let s = `${hit.label} · ${hit.unit}`;
+      if (hit.fmt === 'z') {
+        const b = this.grid && this.grid.basis;
+        s += ` · last ${this.zWindow} daily (15:45) rows`
+           + (b && b.spine_from ? ` ${b.spine_from} → ${b.spine_to}` : '')
+           + (b && b.min_obs ? `, ≥ ${b.min_obs} valid` : '');
+      }
+      return s;
+    },
 
     gridTitle(c) {
       if (!c) return '';
@@ -4332,7 +4365,16 @@ document.addEventListener('alpine:init', () => {
       if (c.v != null) {
         parts.push(`${this.gridViewLabel()} ${this.gridText(c)} ${this.gridUnits()}`);
       }
-      if (c.extrap) parts.push('node fabricated by the smile fit — not an observation');
+      if (c.n != null) parts.push(`${c.n} valid of the last ${this.zWindow} daily rows`);
+      if (c.extrap) {
+        // A skew cell rests on two inputs; say which one the fit fabricated.
+        const skew = ['iv_minus_atm', 'z_iv_minus_atm', 'iv_rel_atm', 'z_iv_rel_atm']
+          .includes(this.gridView);
+        const why = [];
+        if (c.extrap_node) why.push('this node');
+        if (skew && c.extrap_atm) why.push('the ATM anchor (its 50-delta proxy)');
+        parts.push(`fabricated by the smile fit (${why.join(' and ') || 'this node'}) — not an observation`);
+      }
       return parts.join('\n');
     },
 
@@ -4345,18 +4387,33 @@ document.addEventListener('alpine:init', () => {
       const j = this.grid;
       if (!j) return '';
       let s = '';
-      if (this.gridView === 'iv_minus_atm' || this.gridView === 'z_iv_minus_atm') {
-        s = 'Anchored on equity_atm at k=0, not put_delta 50 — they are '
+      const skewView = ['iv_minus_atm', 'z_iv_minus_atm', 'iv_rel_atm', 'z_iv_rel_atm']
+        .includes(this.gridView);
+      if (skewView) {
+        s = 'Anchored on equity_atm at k=0 (forward ATM), not put_delta 50 — they are '
           + 'different nodes and the difference is what is being measured. '
           + 'Spread-to-ATM rather than the cell’s own IV, because z-scoring '
-          + 'raw IV lights the whole grid up together whenever vol is high or '
-          + 'low and turns a heatmap into an expensive ATM readout.';
+          + 'IV lights the whole grid up together whenever vol is high or '
+          + 'low and turns a heatmap into an expensive ATM readout. A skew '
+          + 'cell is marked fabricated when the node OR the ATM anchor is.';
       } else if (j.reference_date) {
         s = `Change against the ${j.reference_date} close, per node.`;
+      }
+      if (this.gridView.startsWith('z_')) {
+        s += `  z is scored exactly as the stored metrics are: against this `
+           + `ticker's last ${this.zWindow} daily (15:45) rows before the date, `
+           + `missing days counted in the ${this.zWindow}, at least `
+           + `${(j.basis && j.basis.min_obs) || '?'} valid, sample stdev, `
+           + `extrapolated history included, each past day normalised by its own `
+           + `ATM. The Z window sets it; the History window does not.`;
       }
       if (j.n_thin_baseline) {
         s += `  ${j.n_thin_baseline} cell(s) had too little history to score and `
            + `are blank rather than shown at zero.`;
+      }
+      if (j.n_flat_baseline) {
+        s += `  ${j.n_flat_baseline} cell(s) have a flat history (no variance) `
+           + `and are blank.`;
       }
       return s;
     },

@@ -198,6 +198,65 @@ eq('sync rail', comp.railFam, 'skew_rel');
 const pairsOk = P.pairs.every(([f, b]) => !comp.byCol[comp[b]] || comp[f] === comp.byCol[comp[b]].family);
 eq('every picker pair agrees after sync', pairsOk, true);
 
+// the surface grid: views, precision, units, centring, the z window
+const GV = comp.gridViews.map(v => v.k).join(',');
+eq('grid views', GV, 'iv,iv_minus_atm,iv_rel_atm,z_iv,z_iv_minus_atm,z_iv_rel_atm,chg_1d,chg_5d');
+eq('grid view labels lower case', comp.gridViews.every(v => v.label === v.label.toLowerCase()), true);
+eq('grid default view kept', comp.gridView, 'iv_minus_atm');
+const G = (view, v) => { comp.gridView = view; return comp.gridText({ v }); };
+eq('grid iv 2dp', G('iv', 0.7340), '73.40');
+eq('grid raw 2dp signed', G('iv_minus_atm', 0.0378), '+3.78');
+eq('grid raw negative', G('iv_minus_atm', -0.0121), '-1.21');
+eq('grid raw rounded zero', G('iv_minus_atm', -0.00001), '0.00');
+eq('grid rel 2dp signed', G('iv_rel_atm', 0.7340 / 0.6962 - 1), '+5.43');
+eq('grid z 2dp signed', G('z_iv_minus_atm', 2.1349), '+2.13');
+eq('grid z negative', G('z_iv', -1.236), '-1.24');
+eq('grid z rel', G('z_iv_rel_atm', 0.5), '+0.50');
+eq('grid 1d change unchanged (1dp vol pts)', G('chg_1d', 0.0123), '1.2');
+eq('grid 5d change unchanged', G('chg_5d', -0.0456), '-4.6');
+eq('grid null blank', G('iv', null), '');
+const U = view => { comp.gridView = view; return comp.gridUnits(); };
+eq('grid units', ['iv', 'iv_minus_atm', 'iv_rel_atm', 'z_iv', 'chg_1d'].map(U).join('|'), '%|vol pts|%|σ|vol pts');
+comp.zWindow = 252;
+comp.grid = { basis: { spine_from: '2025-12-01', spine_to: '2026-12-28', min_obs: 63 }, cells: [] };
+comp.gridView = 'z_iv_rel_atm';
+eq('grid heading z', comp.gridHeading(), 'z relative skew · z-score · last 252 daily (15:45) rows 2025-12-01 → 2026-12-28, ≥ 63 valid');
+comp.gridView = 'iv_minus_atm';
+eq('grid heading raw', comp.gridHeading(), 'raw skew · node iv − forward atm iv, vol pts');
+comp.gridView = 'iv';
+eq('grid heading iv', comp.gridHeading(), 'iv · implied vol, %');
+// colour: every signed view is centred on zero (symmetric range); iv is a level
+comp.grid = { cells: [{ v: 0.05 }, { v: -0.01 }, { v: 0.02 }] };
+for (const view of ['iv_minus_atm', 'iv_rel_atm', 'z_iv', 'z_iv_minus_atm', 'z_iv_rel_atm']) {
+  comp.gridView = view;
+  const [lo, hi] = comp.gridRange();
+  eq(`grid ${view} range centred on zero`, lo === -hi && hi === 0.05, true);
+}
+comp.gridView = 'iv_minus_atm';
+eq('grid positive is blue', comp.gridStyle({ v: 0.02 }).includes('52, 152, 219') || comp.gridStyle({ v: 0.02 }).includes('52,152,219'), true);
+eq('grid negative is pink', comp.gridStyle({ v: -0.01 }).includes('232, 67, 147') || comp.gridStyle({ v: -0.01 }).includes('232,67,147'), true);
+comp.gridView = 'iv';
+const [ilo, ihi] = comp.gridRange();
+eq('grid iv range is its own low..high', [ilo, ihi].join(','), '-0.01,0.05');
+// the request carries the Z window, and the History window separately
+comp.selectedTicker = 'ADBE'; comp.histWindow = '3m'; comp.zWindow = 252; comp.gridView = 'z_iv';
+sb.__urls = [];
+comp.loadGrid();
+const gu = sb.__urls[0] || '';
+eq('grid request carries z_window', gu.includes('z_window=252'), true);
+eq('grid request carries the history window apart', gu.includes('window=3m'), true);
+// the tooltip names a skew cell's ATM-proxy flag
+comp.gridView = 'iv_rel_atm';
+const tt = comp.gridTitle({ dte: 30, put_delta: 25, v: 0.05, iv: 0.3, atm_iv: 0.28, strike: 100,
+                            extrap: true, extrap_node: false, extrap_atm: true });
+eq('grid tooltip names the ATM proxy', tt.includes('the ATM anchor (its 50-delta proxy)'), true);
+comp.gridView = 'z_iv';
+const tz = comp.gridTitle({ dte: 30, put_delta: 25, v: 1.2, iv: 0.3, atm_iv: 0.28, n: 240,
+                            extrap: false, extrap_node: false, extrap_atm: true });
+eq('grid z tooltip gives n valid', tz.includes('240 valid of the last 252 daily rows'), true);
+eq('grid iv cell does not cite the ATM proxy', tz.includes('ATM anchor'), false);
+comp.zWindow = 63;
+
 // unusual family filter
 comp.unusualFam = '';
 eq('unusual all', comp.unusualFamilies(), '');

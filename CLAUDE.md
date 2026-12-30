@@ -1590,8 +1590,9 @@ strike-normalised slope (`skew`): `skew_raw_{t}d_{a}_{b}` = iv_a − iv_b
 (`vol_decimal`) and `skew_rel_{t}d_{a}_{b}` = iv_a / iv_b − 1 (`ratio`), each
 with `_z_63` / `_z_252`. Positive = A is richer; `atm` is the forward ATM.
 Phases agreed with the user: **A** metric integration — done; **C** surface
-grid (raw/relative views, z estimator matching the pipeline) — next, after the
-user's browser review; **D** skew curves.
+grid (raw/relative views, z estimator matching the pipeline) — done
+2026-12-30, awaiting the user's VPS parity run and browser review; **D** skew
+curves — not started.
 - **Virtual raw put/call** (`skew_raw_{t}d_25p_25c`, `_10p_10c`): NOT stored —
   they are exactly −rr_{t}d_25 / −rr_{t}d_10, z included. `_add_virtual` in
   `equity_iv.py` adds catalog entries (`virtual: {source, sign}`) only where
@@ -1627,6 +1628,36 @@ user's browser review; **D** skew curves.
   (`renderGlobalScatter`) destroys before `$nextTick` and creates inside it, so
   two renders in one tick throw "Canvas is already in use" (eq-gscat).
   `check_eq_pickers_ui` allow-lists exactly that message and prints it.
+- **Phase C, the surface grid** (`surface_grid` in `equity_iv_surface.py`).
+  Views `iv`, `iv_minus_atm` (raw skew; the id kept, still the default),
+  `iv_rel_atm` (relative), `z_` of each, `chg_1d`/`chg_5d` (unchanged).
+  **The z IS the pipeline's estimator**, not a second one: the window is the
+  ticker's last 63/252 equity_metrics 15:45 rows strictly before the date (the
+  SPINE, fetched first, surface and ATM LEFT JOINed onto it — a missing day is
+  a NULL in the window, never a reason to reach further back), ≥ 21/63 valid,
+  sample stdev, NULL at sd ≤ 1e-12, extrapolated history INCLUDED, each past
+  day normalised by its own ATM. It follows the Z window; the History window
+  no longer reaches the grid. **Computed in Python** (`grid_measure`,
+  `grid_window_stats`, `grid_baselines` — operation for operation the
+  pipeline's `_skew_spread` / `window_stats`), over one bounded fetch, so it
+  is testable without Postgres: `check_grid_z` lifts the pipeline's own
+  functions out of the Open_Interest checkout by AST and requires EXACT
+  equality. The today query is now a LEFT JOIN to ATM (a node with no ATM row
+  still shows its IV). A skew cell's `extrap` = node OR the 50-delta ATM
+  proxy (`extrap_node`, `extrap_atm` both sent); iv/change cells keep the node
+  flag. Two decimals for iv / raw / rel / z (1d/5d unchanged); units in the
+  heading (`gridHeading`), not the cells. **No caching**, by the user's
+  decision — response times to be measured after deployment.
+- **`scripts/check_grid_z_parity.py --live`** (the user runs it on the VPS,
+  read-only): the real handler vs stored `iv_*`, `skew_raw_*_atm`,
+  `skew_rel_*_atm` and their z at all six tenors × 10p/25p/25c/10c, both
+  windows, 15:45 and an intraday bucket; every z discrepancy classified
+  against a reference recomputed from STORED history by the script's own
+  transcription (never the dashboard's functions — a reference calling the
+  code under test would excuse its bugs). Plus 15:45 surface/ATM coverage
+  (start-of-dataset vs GAP, partial days) and per-bucket retention from
+  equity_atm. `--selftest` is a gate; `check_grid_z` runs the live path end
+  to end over a fake database with planted defects.
 - Gates: `equity_iv_dryrun` (`check_skew_families`), `check_tenor_retarget`
   (virtual + new families), `check_eq_skew_display` (node, shipped JS),
   `check_eq_pickers_ui` (Edge: every picker pair on load, late render,

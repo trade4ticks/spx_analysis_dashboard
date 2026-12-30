@@ -642,11 +642,17 @@ async def main():
 
     for view in eivs.GRID_VIEWS:
         for win in ("1y", "all"):
-            cases.append((f"surface-grid {view} {win}",
-                          eivs.surface_grid(ticker="AAPL", view=view, date=None,
-                                            snapshot=None, window=win,
-                                            exclude_extrapolated=True,
-                                            pool=pool)))
+            for zw in (63, 252):
+                cases.append((f"surface-grid {view} {win} z{zw}",
+                              eivs.surface_grid(ticker="AAPL", view=view, date=None,
+                                                snapshot=None, window=win,
+                                                exclude_extrapolated=True,
+                                                z_window=zw, pool=pool)))
+    must_400.append(("surface-grid rejects an unknown z window",
+                     eivs.surface_grid(ticker="AAPL", view="z_iv", date=None,
+                                       snapshot=None, window="1y",
+                                       exclude_extrapolated=True, z_window=99,
+                                       pool=pool)))
 
     for xa, ya in (("skew_30d_25p_atm_z_63", "iv_30d_atm_z_63"),
                    ("skew_30d_25p_atm", "iv_30d_atm"),

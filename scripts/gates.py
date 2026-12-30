@@ -173,6 +173,13 @@ GATES = [
        note="raw/relative skew labels, units, pivot, display-unit filters"),
     _s("check_eq_pickers_ui.py", can_skip=True,
        note="family/metric pickers agree; scatter cluster tooltip headings"),
+    # The grid's z is the pipeline's estimator, computed in Python so it can
+    # be held to the pipeline's own functions (lifted from the Open_Interest
+    # checkout; that part SKIPs without it) with no database.
+    _s("check_grid_z.py", can_skip=True,
+       note="grid views + z vs the pipeline's window_stats; parity script e2e"),
+    _s("check_grid_z_parity.py", "--selftest",
+       note="the VPS parity script's classifier and SQL (the live run is by hand)"),
 
     # ── the scalp page ───────────────────────────────────────────────────
     _s("scalp_dryrun.py", note="meta/health/candidates/calibration",
@@ -372,10 +379,12 @@ COVERS = {
     "check_rendered_assets":     [(r"pages rendered: (\d+)", 15)],                  # 19
     "check_orphaned_handlers":   [(r"pages checked: (\d+)", 15)],                   # 23
     "node --check":              [(r"files checked: (\d+)", 20)],                   # 26 (it checked 4)
-    "equity_iv_dryrun":          [(r"cases: (\d+)", 70), (r"sql statements checked: (\d+)", 280)],  # 87, 380
+    "equity_iv_dryrun":          [(r"cases: (\d+)", 70), (r"sql statements checked: (\d+)", 280)],  # 87, 380; 107, 491 (2026-12-30)
     "check_tenor_retarget":      [(r"retarget cases : (\d+)", 20)],                 # 27
-    "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 800)],       # 1,091 (2026-12-30)
+    "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 800)],       # 1,122 (2026-12-30)
     "check_eq_pickers_ui":       [(r"equity IV pickers UI: (\d+) assertions", 110)],  # 144 (2026-12-30)
+    "check_grid_z":              [(r"grid z checks: (\d+)", 700)],                  # 937 (2026-12-30)
+    "check_grid_z_parity":       [(r"parity selftest: (\d+) assertions", 15)],    # 20
     "scalp_dryrun":              [(r"metrics: (\d+), failures", 20)],               # 29
     "check_scalp_fills":         [(r"parser cases: (\d+)", 9)],                     # 12
     "check_scalp_metrics":       [(r"files scanned: (\d+)", 2)],                    # 2

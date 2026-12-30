@@ -343,7 +343,7 @@
     .eq-grid-corner { color:var(--muted) !important; text-align:left !important; }
     .eq-grid-row { color:var(--muted) !important; text-align:right !important; padding-right:5px !important; }
     .eq-grid td {
-      text-align:center; padding:2px 3px; min-width:26px; border-radius:2px;
+      text-align:center; padding:2px 3px; min-width:34px; border-radius:2px;
       font-variant-numeric:tabular-nums; color:var(--text); cursor:default;
     }
     /* The grid's fabricated mark is a ring, not the asterisk used in the
@@ -1681,6 +1681,7 @@
                      @click="setGridView(v.k)" :title="v.hint" x-text="v.label"></div>
               </template>
             </div>
+            <span class="eq-section-sub" x-show="grid" x-cloak x-text="gridHeading()"></span>
             <div class="eq-spacer"></div>
             <span class="eq-section-sub" x-show="gridLoading" x-cloak>loading…</span>
           </div>
@@ -1718,10 +1719,11 @@
           <div class="eq-note" x-show="note" x-cloak>
             <span x-show="gridDirectNote()" x-text="gridDirectNote()"
                   style="display:block;margin-bottom:3px"></span>
-            Rows are tenors, columns are put_delta. Blue above, pink below —
-            color is direction, scaled to this view's own range, since the five
-            views are in different units and one shared scale would render four
-            of them flat.
+            Rows are tenors, columns are put_delta. Blue above zero, pink below —
+            color is direction, centred on zero and scaled to this view's own
+            range, since the views are in different units and one shared scale
+            would render most of them flat. The iv view is a level and shades
+            from its own low to its own high.
             <span x-show="gridNote()" x-text="gridNote()"
                   style="display:block;margin-top:3px"></span>
           </div>
