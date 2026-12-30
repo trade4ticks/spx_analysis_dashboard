@@ -228,10 +228,73 @@ const EQ_FMT = {
   put_delta:          v => v.toFixed(1) + 'Δ',
   vol_per_log_strike: v => v.toFixed(3),
   vol_per_log_return: v => v.toFixed(2),
+  // DISPLAY units, never stored ones -- see EQ_DISPLAY_UNITS. Signed, because
+  // a skew is directional: +3.78 vol pts says the first node is the richer.
+  vol_pts:            v => (v > 0 ? '+' : '') + (v * 100).toFixed(2) + ' vol pts',
+  ratio_pct:          v => (v > 0 ? '+' : '') + (v * 100).toFixed(2) + '%',
   count:              v => v.toFixed(0),
   days:               v => v.toFixed(0),
   dow:                v => v.toFixed(0),
 };
+
+/* Raw and relative skew sit beside the strike-normalised slope as three
+ * families of one idea, so the pickers group them first and name them for
+ * people; every other family keeps its catalog name. */
+const EQ_FAMILY_LABELS = { skew_raw: 'Raw Skew', skew_rel: 'Relative Skew', skew: 'Skew Slope' };
+const EQ_FAMILY_FIRST = ['skew_raw', 'skew_rel', 'skew'];
+
+/* How a family is SHOWN, where that differs from how it is STORED. The catalog
+ * says what the pipeline wrote -- raw skew is a vol_decimal (0.0378), relative
+ * skew a decimal ratio (0.0543) -- and that stays the unit of every wire value,
+ * filter and saved preset. These two families are read as vol points and as a
+ * percentage, so formatting (and typing a filter threshold) goes through this.
+ * Base forms only: a z is a z whatever it scores. */
+const EQ_DISPLAY_UNITS = { skew_raw: 'vol_pts', skew_rel: 'ratio_pct' };
+
+function eqDispUnits(m) {
+  if (!m) return '';
+  const base = !m.form || m.form === 'base';
+  return (base && EQ_DISPLAY_UNITS[m.family]) || m.units || '';
+}
+
+const EQ_NODE_LABELS = { '10p': '10P', '25p': '25P', atm: 'ATM', '25c': '25C', '10c': '10C' };
+
+/* "30d · 25P − ATM", "30d · 25P / ATM − 1", "30d · 25P→ATM slope", with
+ * " ·z63" on a z form. Built from the catalog's family / tenor / wing, never
+ * by parsing the column name. Anything else is its column name, as before. */
+function eqMetricLabel(m) {
+  if (!m) return '';
+  const parts = (m.wing || '').split('_');
+  const a = EQ_NODE_LABELS[parts[0]], b = EQ_NODE_LABELS[parts[1]];
+  if (!(m.family in EQ_FAMILY_LABELS) || m.tenor == null || parts.length !== 2 || !a || !b) {
+    return m.column_name;
+  }
+  const body = m.family === 'skew_raw' ? `${a} − ${b}`
+             : m.family === 'skew_rel' ? `${a} / ${b} − 1`
+             : `${a}→${b} slope`;
+  const z = (m.form && m.form !== 'base') ? ' ·' + m.form.replace('_', '') : '';
+  return `${m.tenor}d · ${body}${z}`;
+}
+
+/* A threshold typed in display units, to the stored unit the server compares
+ * in (and back, for the chip). Only the families in EQ_DISPLAY_UNITS convert;
+ * every other filter keeps its value exactly as typed, as it always has.
+ * toPrecision(12) so 3.78 / 100 is sent as 0.0378, not 0.037799999999999994. */
+function eqToStored(m, text) {
+  const u = eqDispUnits(m);
+  if (u !== 'vol_pts' && u !== 'ratio_pct') return text;
+  const n = parseFloat(text);
+  if (!isFinite(n)) return text;
+  return String(+(n / 100).toPrecision(12));
+}
+
+function eqFromStored(m, text) {
+  const u = eqDispUnits(m);
+  if (u !== 'vol_pts' && u !== 'ratio_pct') return text;
+  const n = parseFloat(text);
+  if (!isFinite(n)) return text;
+  return String(+(n * 100).toPrecision(12)) + (u === 'vol_pts' ? ' vol pts' : '%');
+}
 
 /* Fetch that inspects STATUS, then CONTENT-TYPE, then parses — deliberately
  * in that order. Calling r.json() first reports every failure as a parse
@@ -718,6 +781,10 @@ document.addEventListener('alpine:init', () => {
     hdr: null, hdrLoading: false, hdrError: '',
 
     unusual: null, unusualLoading: false, unusualError: '',
+    /* '' = every family (the strip as it always was); '__skew' = the three
+     * skew methodologies together, so their z-scores can be read side by
+     * side; otherwise one family. Display state, not saved. */
+    unusualFam: '',
     unusualLimit: 40,
 
     /* Empty until the server answers, which is deliberate: the default set
@@ -1208,7 +1275,16 @@ document.addEventListener('alpine:init', () => {
       return (useZ && this.hasZ(base)) ? `${base}_z_${this.zWindow}` : base;
     },
 
-    unitsOf(col) { const m = this.byCol[col]; return m ? m.units : ''; },
+    unitsOf(col) { return eqDispUnits(this.byCol[col]); },
+    dispUnits(m) { return eqDispUnits(m); },
+    metricLabel(col) { const m = this.byCol[col]; return m ? eqMetricLabel(m) : col; },
+    famLabel(f) { return EQ_FAMILY_LABELS[f] || f; },
+    /* The family pickers' ORDER only. `families` itself stays as the server
+     * sorted it, so nothing that falls back to families[0] moves. */
+    familyOptions() {
+      const first = EQ_FAMILY_FIRST.filter(f => this.families.includes(f));
+      return first.concat(this.families.filter(f => !first.includes(f)));
+    },
     describe(col) { const m = this.byCol[col]; return m ? m.description : col; },
 
     xCol() { return this.resolve(this.xBase, this.xZ); },
@@ -2073,12 +2149,12 @@ document.addEventListener('alpine:init', () => {
             x: {
               grid: { color: 'rgba(255,255,255,0.06)' },
               ticks: { font: { size: 10 }, callback: v => self.fmtShort(v, self.xUnits()) },
-              title: { display: true, text: self.xCol(), color: '#777', font: { size: 9 } },
+              title: { display: true, text: self.metricLabel(self.xCol()), color: '#777', font: { size: 9 } },
             },
             y: {
               grid: { color: 'rgba(255,255,255,0.06)' },
               ticks: { font: { size: 10 }, callback: v => self.fmtShort(v, self.unitsOf(self.yCol())) },
-              title: { display: true, text: self.yCol(), color: '#777', font: { size: 9 } },
+              title: { display: true, text: self.metricLabel(self.yCol()), color: '#777', font: { size: 9 } },
             },
           },
           plugins: {
@@ -2095,8 +2171,8 @@ document.addEventListener('alpine:init', () => {
                   const p = EQ_PTS.scatter[item.dataIndex];
                   if (!p) return '';
                   const rows = [
-                    `${self.xCol()}: ${self.fmt(p.x, self.xUnits())}`,
-                    `${self.yCol()}: ${self.fmt(p.y, self.unitsOf(self.yCol()))}`,
+                    `${self.metricLabel(self.xCol())}: ${self.fmt(p.x, self.xUnits())}`,
+                    `${self.metricLabel(self.yCol())}: ${self.fmt(p.y, self.unitsOf(self.yCol()))}`,
                     `spot: ${p.spot != null ? p.spot.toFixed(2) : '—'}`,
                     // Labelled "chain" so it is not read as a verdict on the
                     // two axis metrics — those get their own line below.
@@ -2160,7 +2236,7 @@ document.addEventListener('alpine:init', () => {
       let medIdx = Math.floor((median - lo) / width);
       if (medIdx >= nBins) medIdx = nBins - 1;
 
-      const units = (this.us.metric && this.us.metric.units) || this.xUnits();
+      const units = (this.us.metric && eqDispUnits(this.us.metric)) || this.xUnits();
       const self = this;
       EQ_CHARTS.hist = new Chart(el, {
         type: 'bar',
@@ -2222,7 +2298,24 @@ document.addEventListener('alpine:init', () => {
     // ── scanner ──────────────────────────────────────────────────────────
 
     colHeader(c) {
-      return this.resolveCol(c).replace('_z_63', '·z63').replace('_z_252', '·z252');
+      const col = this.resolveCol(c);
+      if (this.byCol[col] && this.byCol[col].family in EQ_FAMILY_LABELS) return this.metricLabel(col);
+      return col.replace('_z_63', '·z63').replace('_z_252', '·z252');
+    },
+
+    /* A filter chip: label, op, and the threshold in the units it was typed in. */
+    filterText(f) {
+      const col = this.resolveCol(f);
+      return `${this.metricLabel(col)} ${f.op} ${eqFromStored(this.byCol[col], f.v)}`;
+    },
+
+    /* The unit a threshold is typed in, for the families that differ from
+     * storage. Empty for every other family: those are typed as stored. */
+    filterUnitHint() {
+      if (this.filtZ && this.hasZ(this.filtBase)) return '';
+      const u = eqDispUnits(this.byCol[this.filtBase]);
+      return u === 'vol_pts' ? 'vol pts (3.5 = 3.5 vol pts)'
+           : u === 'ratio_pct' ? '% (5 = 5%)' : '';
     },
 
     addScanCol() {
@@ -2250,12 +2343,13 @@ document.addEventListener('alpine:init', () => {
     },
 
     commitFilter() {
-      const f = {
-        b: this.filtBase,
-        w: (this.filtZ && this.hasZ(this.filtBase)) ? this.zWindow : 'val',
-        op: this.filtOp,
-        v: (this.filtOp === 'isnull' || this.filtOp === 'notnull') ? '' : this.filtVal,
-      };
+      const w = (this.filtZ && this.hasZ(this.filtBase)) ? this.zWindow : 'val';
+      // Stored units from here on -- the wire, presets and saved structures all
+      // hold the stored value, so nothing saved before this changes meaning.
+      const v = (this.filtOp === 'isnull' || this.filtOp === 'notnull') ? ''
+              : (w === 'val' ? eqToStored(this.byCol[this.filtBase], this.filtVal)
+                             : this.filtVal);
+      const f = { b: this.filtBase, w, op: this.filtOp, v };
       this.scanFilters.push(f);
       this.filterDraft = false;
       this.loadScanner();
@@ -2429,6 +2523,9 @@ document.addEventListener('alpine:init', () => {
     pivotFor(col) {
       const m = this.byCol[col];
       if (!m || !m.units) return null;
+      // Relative skew is stored as a ratio but is A/B − 1: centred on ZERO.
+      const du = eqDispUnits(m);
+      if (du === 'ratio_pct' || du === 'vol_pts') return 0;
       if (m.units === 'ratio') return 1;
       if (['fraction', 'log_return', 'vol_decimal', 'sigma', 'z_score'].includes(m.units)) return 0;
       return null;
@@ -2596,6 +2693,7 @@ document.addEventListener('alpine:init', () => {
           z_window: String(this.zWindow), window: this.histWindow,
           limit: String(this.unusualLimit),
           exclude_extrapolated: String(this.excludeExtrap),
+          ...(this.unusualFamilies() ? { families: this.unusualFamilies() } : {}),
         }));
         if (j.error) { this.unusualError = j.error; this.unusual = null; }
         else { this.unusual = j; }
@@ -2607,6 +2705,17 @@ document.addEventListener('alpine:init', () => {
     },
 
     unusualCards() { return this.unusual ? this.unusual.cards : []; },
+
+    unusualFamilies() {
+      if (this.unusualFam === '__skew') return EQ_FAMILY_FIRST.join(',');
+      return this.unusualFam || '';
+    },
+
+    setUnusualFam(f) {
+      if (this.unusualFam === f) return;
+      this.unusualFam = f;
+      this.loadUnusual();
+    },
 
     /* Cards are coloured by DIRECTION, never by rank — blue for rich/above,
      * pink for cheap/below — with the tint tracking |z| so the strongest
@@ -2629,7 +2738,7 @@ document.addEventListener('alpine:init', () => {
 
     cardTitle(c) {
       const dep = this.depends(c.column);
-      return (c.description || c.column)
+      return this.metricLabel(c.column) + '\n' + (c.description || c.column)
         + `\n\nz ${c.z.toFixed(2)} over ${this.zWindow}d`
         + `\npercentile ${this.pctText(c.percentile)} over ${this.histWindow.toUpperCase()}`
         + (dep ? `\ndepends on: ${dep}` : '')
@@ -2729,9 +2838,9 @@ document.addEventListener('alpine:init', () => {
     },
 
     railTitle(r) {
-      const u = r.units, f = v => this.fmt(v, u);
+      const u = eqDispUnits(r), f = v => this.fmt(v, u);
       const dep = this.depends(r.column_name);
-      return `${r.column_name}\n${r.description || ''}`
+      return `${this.metricLabel(r.column_name)}\n${r.description || ''}`
         + `\n\nP5 ${f(r.p5)}  P25 ${f(r.p25)}  median ${f(r.p50)}  P75 ${f(r.p75)}  P95 ${f(r.p95)}`
         + `\ntoday ${r.value == null ? '—' : f(r.value)}`
         + `   percentile ${this.pctText(r.percentile)}`
@@ -3004,7 +3113,7 @@ document.addEventListener('alpine:init', () => {
          * cannot see. The dropped ones are named under the chart; move them
          * to another pane to see them. */
         if (candle && mine.length > 1) {
-          this.candleDropped[pane] = mine.slice(1).map(o => o.d.column_name);
+          this.candleDropped[pane] = mine.slice(1).map(o => this.metricLabel(o.d.column_name));
           mine = mine.slice(0, 1);
         } else {
           this.candleDropped[pane] = [];
@@ -3066,13 +3175,13 @@ document.addEventListener('alpine:init', () => {
             // Invisible highs and lows so the scale fits the wicks; the
             // plugin paints the bodies.
             datasets.push({
-              label: o.d.column_name, yAxisID: yid,
+              label: this.metricLabel(o.d.column_name), yAxisID: yid,
               data: align(p => p.h),
               borderColor: 'transparent', backgroundColor: 'transparent',
               pointRadius: 0, showLine: false,
             });
             datasets.push({
-              label: o.d.column_name + ' low', yAxisID: yid,
+              label: this.metricLabel(o.d.column_name) + ' low', yAxisID: yid,
               data: align(p => p.l),
               borderColor: 'transparent', backgroundColor: 'transparent',
               pointRadius: 0, showLine: false,
@@ -3082,19 +3191,19 @@ document.addEventListener('alpine:init', () => {
               // Band drawn first so the line sits on top of it. `fill:'-1'`
               // ties the upper edge down to the lower one.
               datasets.push({
-                label: o.d.column_name + ' P' + Math.round(this.envLo * 100),
+                label: this.metricLabel(o.d.column_name) + ' P' + Math.round(this.envLo * 100),
                 yAxisID: yid, data: align(p => p.env_lo),
                 borderColor: 'transparent', pointRadius: 0, fill: false, order: 3,
               });
               datasets.push({
-                label: o.d.column_name + ' P' + Math.round(this.envHi * 100),
+                label: this.metricLabel(o.d.column_name) + ' P' + Math.round(this.envHi * 100),
                 yAxisID: yid, data: align(p => p.env_hi),
                 borderColor: 'transparent', pointRadius: 0,
                 backgroundColor: this.rgba(colr, 0.10), fill: '-1', order: 3,
               });
             }
             datasets.push({
-              label: o.d.column_name, yAxisID: yid,
+              label: this.metricLabel(o.d.column_name), yAxisID: yid,
               data: align(p => p.v),
               borderColor: colr, backgroundColor: colr,
               borderWidth: 1.5, pointHoverRadius: 3,
@@ -3122,7 +3231,7 @@ document.addEventListener('alpine:init', () => {
               },
             });
           }
-          meta.push({ col: o.d.column_name, units: o.d.units, byIndex,
+          meta.push({ col: this.metricLabel(o.d.column_name), units: eqDispUnits(o.d), byIndex,
                       color: colr, axis: yid });
         }
 
@@ -4364,11 +4473,11 @@ document.addEventListener('alpine:init', () => {
       this.paintAgeScatter({
         key: 'tscat', el: 'eq-tscat', hist, highlight: today,
         highlightHollow: false, fit: null,
-        xTitle: j.x.column_name, yTitle: j.y.column_name,
-        xTick: v => self.fmtShort(v, j.x.units),
-        yTick: v => self.fmtShort(v, j.y.units),
-        tip: p => `${p.date}  ${self.fmtShort(p.x, j.x.units)} / `
-                + `${self.fmtShort(p.y, j.y.units)}`,
+        xTitle: eqMetricLabel(j.x), yTitle: eqMetricLabel(j.y),
+        xTick: v => self.fmtShort(v, eqDispUnits(j.x)),
+        yTick: v => self.fmtShort(v, eqDispUnits(j.y)),
+        tip: p => `${p.date}  ${self.fmtShort(p.x, eqDispUnits(j.x))} / `
+                + `${self.fmtShort(p.y, eqDispUnits(j.y))}`,
       });
     },
 
@@ -4902,6 +5011,8 @@ document.addEventListener('alpine:init', () => {
         return (v * 100).toFixed(1) + '%';
       }
       if (units === 'z_score' || units === 'sigma') return v.toFixed(1);
+      if (units === 'vol_pts') return (v * 100).toFixed(1) + 'pt';
+      if (units === 'ratio_pct') return (v * 100).toFixed(1) + '%';
       if (Math.abs(v) >= 100) return v.toFixed(0);
       return v.toFixed(2);
     },

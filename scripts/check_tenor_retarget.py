@@ -108,6 +108,19 @@ CASES = [
     # Identity.
     ("skew_21d_25p_atm", 21, "skew_21d_25p_atm", "already at the page tenor"),
 
+    # Raw and relative skew (stored), and the VIRTUAL raw put/call pair the
+    # router derives from -rr. A virtual entry must retarget exactly like a
+    # stored one, or a preset holding one would strand at its saved tenor.
+    ("skew_raw_30d_25p_atm", 21, "skew_raw_21d_25p_atm", "stored raw skew"),
+    ("skew_raw_30d_25c_atm_z_63", 7, "skew_raw_7d_25c_atm_z_63",
+     "raw call-side skew, z form"),
+    ("skew_rel_30d_10p_10c_z_252", 90, "skew_rel_90d_10p_10c_z_252",
+     "relative put/call skew, z form"),
+    ("skew_raw_30d_25p_25c", 60, "skew_raw_60d_25p_25c",
+     "VIRTUAL raw 25P-25C (= -rr_60d_25)"),
+    ("skew_raw_30d_10p_10c_z_63", 14, "skew_raw_14d_10p_10c_z_63",
+     "VIRTUAL raw 10P-10C, z form"),
+
     # SYNTHETIC. Everything above passes with or without the catalog check,
     # because every {t}d-named family in today's catalog happens to span all
     # six tenors -- the two that do not span it (spot_vol, vrp) carry no token
@@ -240,6 +253,13 @@ def build_by_col():
             "wing": c.wing, "form": c.form, "base_column": c.base,
             "units": c.units,
         }
+    # The virtual raw put/call entries, added by the router's own function so
+    # the harness sees exactly what /catalog serves.
+    from app.routers.equity_iv import _add_virtual
+    _add_virtual(by, set())
+    by = {k: {f: v[f] for f in ("column_name", "family", "tenor", "wing",
+                                  "form", "base_column", "units")}
+          for k, v in by.items()}
     for name, fam, tenor, wing, form in PROBE:
         by[name] = {"column_name": name, "family": fam, "tenor": tenor,
                     "wing": wing, "form": form, "base_column": name,

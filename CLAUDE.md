@@ -1583,6 +1583,39 @@ int array +27% resident (→ ~174 combinations at the same budget); holds as
 ONE base-36 string per combination +3% resident, +9% JSON, +18% gzip
 (→ ~214). Ship the string.
 
+## Equity IV: raw and relative skew (in progress, 2026-12-30)
+
+The pipeline (Open_Interest `d8bbeb9`) stores two new families beside the
+strike-normalised slope (`skew`): `skew_raw_{t}d_{a}_{b}` = iv_a − iv_b
+(`vol_decimal`) and `skew_rel_{t}d_{a}_{b}` = iv_a / iv_b − 1 (`ratio`), each
+with `_z_63` / `_z_252`. Positive = A is richer; `atm` is the forward ATM.
+Phases agreed with the user: **A** metric integration — done; **C** surface
+grid (raw/relative views, z estimator matching the pipeline) — next, after the
+user's browser review; **D** skew curves.
+- **Virtual raw put/call** (`skew_raw_{t}d_25p_25c`, `_10p_10c`): NOT stored —
+  they are exactly −rr_{t}d_25 / −rr_{t}d_10, z included. `_add_virtual` in
+  `equity_iv.py` adds catalog entries (`virtual: {source, sign}`) only where
+  the rr column exists, and `_expr` emits `(-m."rr_…")`; every reader goes
+  through `_expr`, so filters, sort, histograms, rails, series and retarget
+  work unchanged. **Never interpolate a catalog name into SQL except through
+  `_expr`** — a virtual name is not a column. `/unusual` ranks a virtual entry
+  only when its source family (risk_reversal) is not also ranked.
+- **`WING_NODES` needed `25c_atm`, `10c_atm`, `10p_10c`** (A-first naming);
+  without them `_flags_for` returns no flags and a fabricated node is shown.
+- **Display units are client-side** (`EQ_DISPLAY_UNITS`): raw shows as vol
+  points, relative as %, base forms only. The catalog's `units` stays the
+  stored unit. Relative skew pivots at 0 (a `ratio` otherwise pivots at 1).
+- **Scanner thresholds for these two families are typed in display units**
+  and converted at `commitFilter` (`eqToStored`); the wire, presets and saved
+  structures keep STORED values, so nothing saved changes meaning. Every other
+  family is still typed as stored — changing that is the user's decision.
+- Labels (`eqMetricLabel`): `30d · 25P − ATM`, `30d · 25P / ATM − 1`,
+  `30d · 25P→ATM slope`, ` ·z63` on z; other families show their column name.
+  Family pickers list Raw Skew, Relative Skew, Skew Slope first
+  (`familyOptions()`; `families` itself is untouched).
+- Gates: `equity_iv_dryrun` (`check_skew_families`), `check_tenor_retarget`
+  (virtual + new families), `check_eq_skew_display` (node, shipped JS).
+
 ## The topbar nav: six categories (2026-09-24)
 
 One partial, `templates/_nav.html`, included by all 17 page templates — it is

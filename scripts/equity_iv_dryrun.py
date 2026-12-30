@@ -194,9 +194,31 @@ def seed_catalog():
         for zw in (63, 252):
             add(f"{col}_z_{zw}", f"z_{zw}", base=col, wing=wing, tenor=tenor)
 
+    # Raw / relative skew and the risk reversals the virtual raw put/call
+    # pair negates. These use the REAL flag-name format and the router's own
+    # _flags_for, so the wing table is what is under test, not the fixture.
+    real_flags = {f"extrap_{n}_{t}d" for n in ("10p", "25p", "atm", "25c", "10c")
+                  for t in (21, 30)}
+    for t in (21, 30):
+        for col, fam, wing in ((f"rr_{t}d_25", "risk_reversal", "25d"),
+                               (f"rr_{t}d_10", "risk_reversal", "10d"),
+                               (f"skew_raw_{t}d_25p_atm", "skew_raw", "25p_atm"),
+                               (f"skew_raw_{t}d_25c_atm", "skew_raw", "25c_atm"),
+                               (f"skew_raw_{t}d_10c_atm", "skew_raw", "10c_atm"),
+                               (f"skew_rel_{t}d_25p_atm", "skew_rel", "25p_atm"),
+                               (f"skew_rel_{t}d_10p_10c", "skew_rel", "10p_10c")):
+            add(col, "base", base=col, wing=wing, tenor=t, fam=fam)
+            by_col[col]["units"] = "ratio" if fam == "skew_rel" else "vol_decimal"
+            for zw in (63, 252):
+                add(f"{col}_z_{zw}", f"z_{zw}", base=col, wing=wing, tenor=t, fam=fam)
+                by_col[f"{col}_z_{zw}"]["units"] = "z_score"
+            for c in [col, f"{col}_z_63", f"{col}_z_252"]:
+                by_col[c]["extrap_flags"] = eiv._flags_for(by_col[c], real_flags)
+    eiv._add_virtual(by_col, real_flags)
+
     eiv._catalog_cache = {
         "by_col": by_col,
-        "extrap_cols": {"extrap_30d_25p", "extrap_30d_atm"},
+        "extrap_cols": {"extrap_30d_25p", "extrap_30d_atm"} | real_flags,
         "live_metric_cols": {"spot", "extrap_rate_short", "source",
                              "captured_at", "median_n_strikes_clean",
                              "iv_30d_atm", "rv_21d", "term_ratio_30d_90d",
@@ -282,6 +304,131 @@ def self_test():
             print(f"  SELF-TEST FAILED: false positive on {name!r}")
             bad += 1
         del BAD[n:]
+    return bad
+
+
+async def check_skew_families(pool):
+    """Raw / relative skew and the VIRTUAL raw put/call pair, end to end.
+
+    The virtual entries are the one place a catalog name is not a column, so
+    every reader is asserted to emit the NEGATED source, never the name.
+    """
+    bad = 0
+    cat = eiv._catalog_cache
+    by = cat["by_col"]
+
+    def fail(msg):
+        nonlocal bad
+        bad += 1
+        print("  SKEW  " + msg)
+
+    # 1. the catalog: present for every rr tenor, both forms, never shadowing
+    for t in (21, 30):
+        for n, a, b in ((25, "25p", "25c"), (10, "10p", "10c")):
+            name = f"skew_raw_{t}d_{a}_{b}"
+            e = by.get(name)
+            if not e:
+                fail(f"virtual {name} missing"); continue
+            if e["family"] != "skew_raw" or e["tenor"] != t or e["base_column"] != name:
+                fail(f"{name} catalog shape wrong: {e}")
+            if eiv._expr(e) != f'(-m."rr_{t}d_{n}")':
+                fail(f"{name} expr {eiv._expr(e)!r}")
+            if sorted(e["extrap_flags"]) != sorted([f"extrap_{a}_{t}d", f"extrap_{b}_{t}d"]):
+                fail(f"{name} flags {e['extrap_flags']}")
+            for zw in (63, 252):
+                z = eiv._z_column(cat, name, zw)
+                if z is None or z["column_name"] != f"{name}_z_{zw}":
+                    fail(f"{name} has no z_{zw} through _z_column"); continue
+                if eiv._expr(z) != f'(-z."rr_{t}d_{n}_z_{zw}")':
+                    fail(f"{name}_z_{zw} expr {eiv._expr(z)!r}")
+                if not eiv._needs_z([z]):
+                    fail(f"{name}_z_{zw} does not trigger the z join")
+            if "virtual" not in eiv._meta(e):
+                fail(f"{name} meta does not say virtual")
+
+    # 2. the three wings that were missing: real flags, both nodes
+    for col, want in (("skew_raw_30d_25c_atm", {"extrap_25c_30d", "extrap_atm_30d"}),
+                      ("skew_raw_30d_10c_atm", {"extrap_10c_30d", "extrap_atm_30d"}),
+                      ("skew_rel_30d_10p_10c", {"extrap_10p_30d", "extrap_10c_30d"}),
+                      ("skew_rel_30d_10p_10c_z_63", {"extrap_10p_30d", "extrap_10c_30d"})):
+        if set(by[col]["extrap_flags"]) != want:
+            fail(f"{col} flags {by[col]['extrap_flags']} != {sorted(want)}")
+
+    # 3. scanner: filter on the virtual base, sort on its z -- both negated
+    n0 = len(SEEN)
+    await eiv.scanner(columns="skew_raw_30d_25p_25c,skew_raw_30d_25p_25c_z_63,skew_rel_30d_10p_10c",
+                      date=None, snapshot=None,
+                      filter=["skew_raw_30d_25p_25c:gt:0.0378",
+                              "skew_raw_30d_10p_10c_z_252:absgt:2"],
+                      sort="skew_raw_30d_25p_25c_z_63", dir="desc", limit=20,
+                      exclude_extrapolated=True, pool=pool)
+    flat = " ".join(" ".join(SEEN[n0:]).split())
+    for frag in ('(-m."rr_30d_25") > $', '(-z."rr_30d_10_z_252")',
+                 'ORDER BY (-z."rr_30d_25_z_63") DESC', 'JOIN equity_metrics_z z'):
+        if frag not in flat:
+            fail(f"scanner SQL lacks {frag!r}")
+    if '"skew_raw_30d_25p_25c' in flat:
+        fail("scanner SQL names the virtual column itself")
+
+    # 4. series, cross-section, universe stats, rails, time-scatter on it
+    n0 = len(SEEN)
+    r = await eiv.series(ticker="AAPL", metrics="skew_raw_30d_25p_25c,skew_rel_30d_25p_atm",
+                         mode="daily", snapshot=None, date=None, live_snapshot=None,
+                         include_today=True, window="1y", z_window=252,
+                         envelope=True, env_window=63, env_lo=0.1, env_hi=0.9,
+                         exclude_extrapolated=True, spot=False, pool=pool)
+    if not any(s.get("column_name") == "skew_raw_30d_25p_25c" and s.get("virtual")
+               for s in r["series"]):
+        fail("series did not return the virtual metric under its own name")
+    await eiv.cross_section(x="skew_raw_30d_10p_10c_z_63", y="skew_rel_30d_10p_10c",
+                            date=None, snapshot=None, size=None,
+                            color="skew_raw_30d_25p_25c", exclude_extrapolated=True,
+                            pool=pool)
+    await eiv.universe_stats(metric="skew_raw_30d_25p_25c_z_63", date=None,
+                             snapshot=None, window="1y", hot=1.5,
+                             exclude_extrapolated=True, pool=pool)
+    await eiv.rails(ticker="AAPL", metrics="skew_raw_30d_25p_25c", z_windows="252",
+                    date=None, snapshot=None, window="1y", z_window=63,
+                    exclude_extrapolated=True, pool=pool)
+    await eivs.time_scatter(ticker="AAPL", x="skew_raw_30d_25p_25c_z_63",
+                            y="skew_rel_30d_25p_atm", date=None, snapshot=None,
+                            window="1y", exclude_extrapolated=True, pool=pool)
+    flat = " ".join(" ".join(SEEN[n0:]).split())
+    if '"skew_raw_30d_25p_25c' in flat or '"skew_raw_30d_10p_10c' in flat:
+        fail("a reader put the virtual column name into SQL")
+    for frag in ('(-z."rr_30d_25_z_252")', '(-z."rr_30d_10_z_63")',
+                 '(-m."rr_30d_25")', 'z."rr_30d_25_z_63"'):
+        if frag not in flat:
+            fail(f"readers' SQL lacks {frag!r}")
+
+    # 5. unusual: the virtual pair is a duplicate of rr unless rr is not ranked
+    async def unusual_sql(fams):
+        n = len(SEEN)
+        await eiv.unusual(ticker="AAPL", date=None, snapshot=None, z_window=63,
+                          window="1y", limit=40, families=fams,
+                          exclude_extrapolated=False, pool=pool)
+        return " ".join(SEEN[n:])
+    if "(-z." in await unusual_sql(None):
+        fail("unusual ranks the virtual pair beside the rr it negates")
+    if "(-z." in await unusual_sql("skew_raw,risk_reversal"):
+        fail("unusual ranks the virtual pair while rr is also ranked")
+    sql = await unusual_sql("skew_raw,skew_rel,skew")
+    if '(-z."rr_30d_25_z_63")' not in sql:
+        fail("unusual filtered to raw skew omits the virtual put/call pair")
+    if 'z."skew_rel_30d_10p_10c_z_63"' not in sql:
+        fail("unusual 'all skew' omits relative skew")
+
+    # 6. presets: a virtual column resolves and retargets like a stored one
+    from app.equity_presets import resolve_preset
+    p = resolve_preset(by, {"tenor": 30, "rails": [{"b": "skew_raw_30d_25p_25c", "w": 63}],
+                            "scanner_filters": [{"b": "skew_raw_30d_10p_10c", "op": "gt", "v": "0.02"}]},
+                       tenor=21)
+    if p["unresolved"] or p["rails"][0]["b"] != "skew_raw_21d_25p_25c" \
+            or p["scanner_filters"][0]["b"] != "skew_raw_21d_10p_10c" \
+            or p["scanner_filters"][0]["v"] != "0.02":
+        fail(f"preset retarget of a virtual column: {p}")
+
+    print(f"skew families: virtual + wing + reader assertions, failures: {bad}")
     return bad
 
 
@@ -733,6 +880,8 @@ async def main():
         else:
             failed += 1
             print(f"  NOT REFUSED   {name}: returned instead of raising 400")
+
+    failed += await check_skew_families(pool)
 
     print(f"\nself-test: contamination checks fire correctly")
     print(f"cases: {len(cases)} + {len(must_400)} must-refuse, failures: {failed}")

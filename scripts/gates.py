@@ -169,6 +169,8 @@ GATES = [
     _s("equity_iv_dryrun.py", note="85+ endpoint cases, SQL, contamination"),
     _s("check_tenor_retarget.py",
        note="JS/Python retarget parity, presets, universe stems"),
+    _s("check_eq_skew_display.py", can_skip=True,
+       note="raw/relative skew labels, units, pivot, display-unit filters"),
 
     # ── the scalp page ───────────────────────────────────────────────────
     _s("scalp_dryrun.py", note="meta/health/candidates/calibration",
@@ -370,6 +372,7 @@ COVERS = {
     "node --check":              [(r"files checked: (\d+)", 20)],                   # 26 (it checked 4)
     "equity_iv_dryrun":          [(r"cases: (\d+)", 70), (r"sql statements checked: (\d+)", 280)],  # 87, 380
     "check_tenor_retarget":      [(r"retarget cases : (\d+)", 20)],                 # 27
+    "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 800)],       # 1,085 (2026-12-30)
     "scalp_dryrun":              [(r"metrics: (\d+), failures", 20)],               # 29
     "check_scalp_fills":         [(r"parser cases: (\d+)", 9)],                     # 12
     "check_scalp_metrics":       [(r"files scanned: (\d+)", 2)],                    # 2

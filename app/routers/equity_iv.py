@@ -109,6 +109,13 @@ WING_NODES = {
     "25p_25c":     ("25p", "25c"),
     "atm_25c":     ("atm", "25c"),
     "atm_10c":     ("atm", "10c"),
+    # Raw / relative skew name their pair (A, B) in A-first order, so the
+    # call-side pairs read "25c_atm" where the slope family reads "atm_25c".
+    # Without these three a skew_raw / skew_rel metric on them would carry
+    # NO flags, and a fabricated node would be shown, sorted and counted.
+    "25c_atm":     ("25c", "atm"),
+    "10c_atm":     ("10c", "atm"),
+    "10p_10c":     ("10p", "10c"),
     "10p_25p_atm": ("10p", "25p", "atm"),
     "10p_atm_10c": ("10p", "atm", "10c"),
     "25p_atm_25c": ("25p", "atm", "25c"),
@@ -131,6 +138,59 @@ CONTEXT_COLS = ("spot", "extrap_rate_short", "median_n_strikes_clean",
                 "source", "captured_at")
 
 _catalog_cache: dict | None = None
+
+# ── virtual metrics ──────────────────────────────────────────────────────────
+#
+# Raw put/call skew (25P − 25C, 10P − 10C) is deliberately NOT stored: it is
+# exactly −rr_{t}d_25 / −rr_{t}d_10, z-scores included (a negated series has
+# the negated mean and the same sample stdev). So the page serves it as a
+# VIRTUAL catalog entry whose SQL is the negated stored column. Everything that
+# reads a metric goes through _expr(), so filters, sort, histograms, rails and
+# the history chart treat it as a stored column with no per-endpoint code.
+#
+# (n, A, B): A is the put, so A − B is put minus call, positive when puts are
+# richer -- the raw-skew convention, and the negation of rr's call-minus-put.
+VIRTUAL_RAW_PC = ((25, "25p", "25c"), (10, "10p", "10c"))
+
+
+def _add_virtual(by_col: dict, extrap_cols: set) -> None:
+    """Add the virtual raw put/call entries, derived only from columns present.
+
+    A virtual entry exists only when the column it negates is in `by_col`,
+    which _catalog has already cross-checked against information_schema, so
+    the identifier whitelist still holds. A real column of the same name wins:
+    if the pipeline ever stores one, it is served as stored.
+    """
+    for t in TENORS:
+        for n, a, b in VIRTUAL_RAW_PC:
+            src = by_col.get(f"rr_{t}d_{n}")
+            name = f"skew_raw_{t}d_{a}_{b}"
+            if src is None or src["form"] != "base" or name in by_col:
+                continue
+            base = {
+                "column_name": name, "family": "skew_raw", "tenor": t,
+                "wing": f"{a}_{b}", "form": "base", "base_column": name,
+                "units": src["units"],
+                "description": (f"Raw skew at {t}d: {a} IV minus {b} IV. "
+                                f"Positive means {a} is the more expensive. "
+                                f"Served as -{src['column_name']} (not stored)."),
+                "formula": f"-{src['column_name']}",
+                "virtual": {"source": src["column_name"], "sign": -1},
+            }
+            base["extrap_flags"] = _flags_for(base, extrap_cols)
+            by_col[name] = base
+            for e in list(by_col.values()):
+                if (e["form"].startswith("z_") and not e.get("virtual")
+                        and e["base_column"] == src["column_name"]):
+                    zname = f"{name}_{e['form']}"
+                    if zname in by_col:
+                        continue
+                    by_col[zname] = dict(
+                        base, column_name=zname, form=e["form"],
+                        base_column=name, units=e["units"],
+                        description=f"{e['form']} of {name} (= -{e['column_name']})",
+                        formula=f"-{e['column_name']}",
+                        virtual={"source": e["column_name"], "sign": -1})
 
 
 # ── catalog ──────────────────────────────────────────────────────────────────
@@ -189,6 +249,7 @@ async def _catalog(pool) -> dict:
 
     for entry in by_col.values():
         entry["extrap_flags"] = _flags_for(entry, extrap_cols)
+    _add_virtual(by_col, extrap_cols)
 
     _catalog_cache = {
         "by_col": by_col,
@@ -247,8 +308,15 @@ def _entry(cat: dict, col: str) -> dict:
 
 
 def _expr(entry: dict) -> str:
-    """Qualified SQL reference. Safe to interpolate — _entry() vetted the name."""
+    """Qualified SQL reference. Safe to interpolate — _entry() vetted the name.
+
+    A virtual entry is its source column negated; the source came out of the
+    same information_schema-checked catalog, so it is as safe as a stored one.
+    """
     alias = "m" if entry["form"] == "base" else "z"
+    v = entry.get("virtual")
+    if v:
+        return '(-{}."{}")'.format(alias, v["source"])
     return '{}."{}"'.format(alias, entry["column_name"])
 
 
@@ -280,9 +348,12 @@ def _from_clause(needs_z: bool) -> str:
 
 def _meta(entry: dict) -> dict:
     """The subset of a catalog entry the client needs to label and format."""
-    return {k: entry[k] for k in
-            ("column_name", "family", "tenor", "wing", "form", "units",
-             "description", "extrap_flags")}
+    out = {k: entry[k] for k in
+           ("column_name", "family", "tenor", "wing", "form", "units",
+            "description", "extrap_flags")}
+    if entry.get("virtual"):
+        out["virtual"] = True
+    return out
 
 
 def _jsonable(v):
@@ -1248,6 +1319,15 @@ async def unusual(
             continue
         if fams and e["family"] not in fams:
             continue
+        v = e.get("virtual")
+        if v:
+            # A virtual raw put/call skew is a risk reversal negated: the same
+            # |z|, so ranking both would print one reading as two cards. It is
+            # ranked only when its source family is not, i.e. when the strip
+            # is filtered to raw skew without risk reversals.
+            src = cat["by_col"].get(v["source"])
+            if fams is None or (src and src["family"] in fams):
+                continue
         pairs.append((cat["by_col"][base], e))
     if not pairs:
         return {"error": f"No {form} columns in the catalog", "cards": []}
@@ -1335,6 +1415,7 @@ async def unusual(
         "pct_n":       c.get("pct_n"),
         "extrap":      c["extrap"],
         "extrap_flags": c["base"]["extrap_flags"],
+        "virtual":     bool(c["base"].get("virtual")),
     } for c in shown]
 
     return {
