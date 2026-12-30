@@ -1676,10 +1676,13 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
   `setTermView`), units vol_pts / ratio_pct, a y-axis title per measure,
   `eqCurveZero` (zero inclusive; the axis `beginAtZero` for skew), "slope"
   wording for raw skew removed.
-- **Known, not fixed** (pre-existing, outside Phase D's remit): the IV band
-  SQL has no NaN guard — a NaN IV in `equity_surface` is counted in `n` and
-  sorts above every value, so it shifts the upper percentiles.
-  `check_curve_band` models that behaviour for the IV measure and says so.
+- **The IV bands ignore non-finite observations** (2026-12-30, the user's
+  ask): the skew curve at `measure=iv`, the IV term panel and its ATM line go
+  through `_finite_sql`, so a NaN / ±Infinity IV is NULL — before, Postgres
+  counted it in `n` and sorted it above every value, lifting the upper
+  percentiles. Valid observations pass untouched: `check_curve_band` holds the
+  guarded bands equal to the old SQL on all-valid data, and equal to the
+  same data with the invalid rows deleted when they are planted.
 - Gates: `equity_iv_dryrun` (`check_skew_families`), `check_tenor_retarget`
   (virtual + new families), `check_eq_skew_display` (node, shipped JS),
   `check_eq_pickers_ui` (Edge: every picker pair on load, late render,

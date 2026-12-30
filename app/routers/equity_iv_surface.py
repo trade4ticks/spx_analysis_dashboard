@@ -152,6 +152,19 @@ def _band_of(row, alias):
 # percentile (Postgres orders NaN last). Today's values are computed in Python
 # by grid_measure itself, so the curve and the grid cannot disagree.
 CURVE_MEASURES = ("iv", "raw", "rel")
+
+
+def _finite_sql(col: str) -> str:
+    """`col`, or NULL when it is not a finite number.
+
+    For the IV bands. Postgres orders NaN above every number, so an unguarded
+    NaN IV was counted in n and pushed the upper percentiles up; NULL is
+    ignored by percentile_cont and count alike. A finite value passes through
+    untouched, so a band over valid observations is exactly what it was.
+    """
+    return (f"(CASE WHEN {col} <> 'NaN'::float8 AND {col} <> 'Infinity'::float8 "
+            f"AND {col} <> '-Infinity'::float8 THEN {col} END)")
+
 _FINITE = ("s.iv <> 'NaN'::float8 AND a.atm_iv <> 'NaN'::float8 "
            "AND s.iv <> 'Infinity'::float8 AND s.iv <> '-Infinity'::float8 "
            "AND a.atm_iv <> 'Infinity'::float8 AND a.atm_iv <> '-Infinity'::float8")
@@ -299,7 +312,7 @@ async def curve_band(
                 ticker, d, snap, use_dte,
             )
             band = await conn.fetch(
-                f"SELECT s.put_delta AS x, {_band_aggs('s.iv', 'b')} "
+                f"SELECT s.put_delta AS x, {_band_aggs(_finite_sql('s.iv'), 'b')} "
                 f"FROM {SURFACE_TABLE} s "
                 f"WHERE {hist_where} AND s.dte = ${len(hist_args) + 1} "
                 f"GROUP BY s.put_delta ORDER BY s.put_delta",
@@ -322,7 +335,7 @@ async def curve_band(
                 ticker, d, snap, want,
             )
             band = await conn.fetch(
-                f"SELECT s.dte AS x, s.put_delta AS series, {_band_aggs('s.iv', 'b')} "
+                f"SELECT s.dte AS x, s.put_delta AS series, {_band_aggs(_finite_sql('s.iv'), 'b')} "
                 f"FROM {SURFACE_TABLE} s "
                 f"WHERE {hist_where} AND s.put_delta = ANY(${len(hist_args) + 1}::int[]) "
                 f"GROUP BY s.dte, s.put_delta ORDER BY s.put_delta, s.dte",
@@ -345,7 +358,7 @@ async def curve_band(
                 aargs.append(start)
                 awhere += f" AND a.trade_date >= ${len(aargs)}"
             atm_band = await conn.fetch(
-                f"SELECT a.dte AS x, {_band_aggs('a.atm_iv', 'b')} "
+                f"SELECT a.dte AS x, {_band_aggs(_finite_sql('a.atm_iv'), 'b')} "
                 f"FROM {ATM_TABLE} a WHERE {awhere} "
                 f"GROUP BY a.dte ORDER BY a.dte",
                 *aargs,

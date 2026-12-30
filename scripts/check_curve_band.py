@@ -107,7 +107,7 @@ class Pool:
 
 # ── fixture ──────────────────────────────────────────────────────────────────
 
-def build(seed=5, n_days=400):
+def build(seed=5, n_days=400, plant=True):
     import duckdb
     rnd = random.Random(seed)
     con = duckdb.connect()
@@ -133,6 +133,8 @@ def build(seed=5, n_days=400):
                     iv = a + (50 - p) * 0.002 + 0.015 * rnd.random()
                     surf[(d, snap, t, p)] = (iv, rnd.random() < 0.12)
     # planted invalid inputs in history
+    if not plant:
+        return _load(con, surf, atm, met, days)
     bad = days[-20]
     atm[(bad, SNAP, 30)] = 0.0                               # relative NULL, raw kept
     atm[(days[-21], SNAP, 30)] = float("nan")                # both NULL
@@ -144,6 +146,10 @@ def build(seed=5, n_days=400):
         surf[(today, snap, 30, 50)] = (iv, True)
         iv, _ = surf[(today, snap, 30, 25)]
         surf[(today, snap, 30, 25)] = (iv, False)
+    return _load(con, surf, atm, met, days)
+
+
+def _load(con, surf, atm, met, days):
     con.executemany("INSERT INTO equity_metrics VALUES (?, ?, ?)", met)
     con.executemany("INSERT INTO equity_surface VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [(TK, d, s, t, p, v[0], 100.0 + p, v[1], float(t))
@@ -189,12 +195,6 @@ def ref_band(surf, atm, days, kind, xs, node_of, tenor_of, start, excl, atm_for_
                     if px is not None and px[1]:
                         continue
             a = atm_for_hist if atm_for_hist is not None else atm.get((d, SNAP, t))
-            if kind == "iv" and node[0] is not None and math.isnan(node[0]):
-                # KNOWN, pre-existing, deliberately unchanged in Phase D: the
-                # IV band's SQL has no NaN guard, so a NaN IV is counted and
-                # sorts above every value (Postgres and DuckDB alike).
-                vals.append(float("inf"))
-                continue
             v = measure(kind, node[0], a)
             if v is not None:
                 vals.append(v)
@@ -230,6 +230,109 @@ def band_close(got, want):
         if (g is None) != (w is None) or (g is not None and abs(g - w) > 1e-12):
             return False
     return got["n"] == want[5]
+
+
+def nan_iv_bands():
+    """The IV bands (skew curve at measure=iv, the IV term panel and its ATM
+    line) ignore NaN and infinite observations, and are untouched otherwise.
+
+    1. On a fixture with only valid observations, the guarded bands equal the
+       UNGUARDED expression's, value for value and count for count -- the
+       guard changes nothing where nothing is invalid.
+    2. With NaN / +-Infinity IVs and ATM IVs planted in history, every IV band
+       is EXACTLY the band of the same data with those rows deleted: an
+       invalid observation counts for nothing (n included), and every valid
+       one still counts, at every lookback and exclusion setting.
+    3. The unguarded expression over the planted data differs -- so (2) is not
+       passing because the plant missed the window.
+    """
+    con, surf, atm, days = build(seed=9, plant=False)
+    pool = Pool(con)
+    today = days[-1]
+
+    def iv_bands(window, excl):
+        sk = call(pool, kind="skew", measure="iv", window=window, exclude_extrapolated=excl)
+        tm = call(pool, kind="term", deltas="10,25,75,90", window=window, exclude_extrapolated=excl)
+        return {"skew": sk["band"], "term": tm["band"], "atm": tm["atm_band"]}
+
+    def unguarded(window, excl):
+        """The bands as the pre-fix SQL computed them."""
+        start = {"1y": today - dt.timedelta(days=365), "3m": today - dt.timedelta(days=91)}.get(window)
+        keep = " AND NOT s.extrapolated" if excl else ""
+        lo = f" AND s.trade_date >= DATE '{start}'" if start else ""
+        loa = f" AND a.trade_date >= DATE '{start}'" if start else ""
+        c = Conn(con)
+        q = lambda sql: c._run(sql, [TK, SNAP, today])
+        sk = q(f"SELECT s.put_delta AS x, {eivs._band_aggs('s.iv', 'b')} FROM equity_surface s "
+               f"WHERE s.ticker = $1 AND s.snapshot = $2 AND s.trade_date < $3{keep}{lo} AND s.dte = 30 "
+               f"GROUP BY s.put_delta ORDER BY s.put_delta")
+        tm = q(f"SELECT s.dte AS x, s.put_delta AS series, {eivs._band_aggs('s.iv', 'b')} "
+               f"FROM equity_surface s WHERE s.ticker = $1 AND s.snapshot = $2 AND s.trade_date < $3"
+               f"{keep}{lo} AND s.put_delta IN (10, 25, 75, 90) "
+               f"GROUP BY s.dte, s.put_delta ORDER BY s.put_delta, s.dte")
+        at = q(f"SELECT a.dte AS x, {eivs._band_aggs('a.atm_iv', 'b')} FROM equity_atm a "
+               f"WHERE a.ticker = $1 AND a.snapshot = $2 AND a.trade_date < $3{loa} "
+               f"GROUP BY a.dte ORDER BY a.dte")
+        pk = lambda rows, keyed: [{"x": int(r["x"]), **eivs._band_of(r, "b"),
+                                   **({"series": int(r["series"])} if keyed else {})} for r in rows]
+        return {"skew": pk(sk, False), "term": pk(tm, True), "atm": pk(at, False)}
+
+    combos = [(w, e) for w in ("1y", "3m", "all") for e in (True, False)]
+    clean = {}
+    for w, e in combos:
+        clean[(w, e)] = iv_bands(w, e)
+        check(clean[(w, e)] == unguarded(w, e),
+              f"all valid, {w} excl={e}: the guarded IV bands equal the old SQL exactly")
+        check(all(b["n"] > 0 for k in clean[(w, e)] for b in clean[(w, e)][k]),
+              f"all valid, {w} excl={e}: every IV band has observations")
+
+    # plant NaN / Infinity into history, inside every lookback (and one row
+    # outside the 3m window), on unflagged nodes so the exclusion toggle
+    # cannot be what removes them
+    planted, planted_atm = [], []
+    for back, val in ((5, "NaN"), (12, "Infinity"), (40, "NaN"), (200, "-Infinity")):
+        d = days[-1 - back]
+        for t, p in ((30, 25), (30, 50), (30, 75), (7, 10), (60, 90)):
+            con.execute("UPDATE equity_surface SET iv = CAST(? AS DOUBLE), extrapolated = false "
+                        "WHERE ticker = ? AND trade_date = ? AND snapshot = ? AND dte = ? AND put_delta = ?",
+                        [val, TK, d, SNAP, t, p])
+            planted.append((d, t, p))
+        for t in (30, 60):
+            planted_atm.append((d, t))
+            con.execute("UPDATE equity_atm SET atm_iv = CAST(? AS DOUBLE) "
+                        "WHERE ticker = ? AND trade_date = ? AND snapshot = ? AND dte = ?",
+                        [val, TK, d, SNAP, t])
+    # and the planted rows must have been real, valid observations before
+    check(len(planted) == 20, "twenty IV observations and eight ATM observations planted")
+
+    got = {c: iv_bands(*c) for c in combos}
+    old = {c: unguarded(*c) for c in combos}
+    # the same data with the invalid rows removed outright
+    for d, t, p in planted:
+        con.execute("DELETE FROM equity_surface WHERE ticker = ? AND trade_date = ? AND snapshot = ? "
+                    "AND dte = ? AND put_delta = ?", [TK, d, SNAP, t, p])
+    for d, t in planted_atm:
+        con.execute("DELETE FROM equity_atm WHERE ticker = ? AND trade_date = ? AND snapshot = ? "
+                    "AND dte = ?", [TK, d, SNAP, t])
+    for w, e in combos:
+        want = iv_bands(w, e)
+        for k in ("skew", "term", "atm"):
+            check(got[(w, e)][k] == want[k],
+                  f"NaN/Infinity planted, {w} excl={e}: the {k} IV band equals the band without those rows")
+        check(old[(w, e)] != want, f"NaN/Infinity planted, {w} excl={e}: the old SQL would have differed")
+        check(got[(w, e)] != clean[(w, e)],
+              f"NaN/Infinity planted, {w} excl={e}: the plant replaced real observations")
+    # the counts in particular: a NaN used to be counted
+    b_old = next(b for b in old[("all", True)]["skew"] if b["x"] == 25)
+    b_new = next(b for b in got[("all", True)]["skew"] if b["x"] == 25)
+    check(b_old["n"] == b_new["n"] + 4, f"the old SQL counted the four planted 30d/25 values "
+                                        f"({b_old['n']} vs {b_new['n']})")
+    b_clean = next(b for b in clean[("all", True)]["skew"] if b["x"] == 25)
+    check(b_new["n"] <= b_clean["n"] and b_new["n"] >= b_clean["n"] - 4,
+          "the guard removes only the planted observations, no valid one")
+    # the percentile levels and their keys are untouched
+    check(set(b_new) == {"x", "p5", "p25", "p50", "p75", "p95", "n"}, "band keys unchanged")
+    check([q for q, _ in eivs.BAND_QUANTILES] == [0.05, 0.25, 0.50, 0.75, 0.95], "percentile levels unchanged")
 
 
 def main() -> int:
@@ -370,6 +473,8 @@ def main() -> int:
                 ok = (c["v"] is None and want is None) or (
                     c["v"] is not None and want is not None and abs(c["v"] - want) <= 1e-12)
                 check(ok, f"grid {view} w={w} Δ{c['put_delta']}: {c['v']} vs {want}")
+
+    nan_iv_bands()
 
     print(f"curve band checks: {N[0]}, failed: {len(FAILS)}")
     return 1 if FAILS else 0
