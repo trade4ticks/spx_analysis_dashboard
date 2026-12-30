@@ -94,6 +94,22 @@ DRIVER = r"""
       return ok({ date: '2026-12-29', snapshot: '1555', x: meta(q.get('x')), y: meta(q.get('y')),
                   size: null, color: null, points: PTS, n_points: PTS.length });
     }
+    if (u.includes('/equity-iv/curve-band')) {
+      const q = new URL(u, 'http://x').searchParams;
+      const kind = q.get('kind'), meas = q.get('measure') || (kind === 'skew_term' ? 'raw' : 'iv');
+      const xs = kind === 'skew' ? [10, 25, 50, 75, 90] : [7, 14, 30, 60];
+      const base = meas === 'iv' ? 0.3 : meas === 'raw' ? 0.02 : 0.08;
+      const band = xs.map(x => ({ x, p5: base - 0.03, p25: base - 0.01, p50: base, p75: base + 0.01,
+                                  p95: base + 0.03, n: 250, ...(kind === 'term' ? { series: 25 } : {}) }));
+      const today = xs.map((x, i) => ({ x, v: base + (i - 2) * 0.01, extrap: i === 1,
+                                        extrap_node: false, extrap_atm: i === 1,
+                                        ...(kind === 'term' ? { series: 25 } : {}) }));
+      return ok({ kind, measure: meas, window: '1y',
+                  axis: kind === 'skew' ? { label: 'put_delta', dte: 30 }
+                      : kind === 'term' ? { label: 'dte', deltas: [25] } : { label: 'dte', wing: 25 },
+                  today, band, atm_today: [], atm_band: [],
+                  available: { dtes: [7, 14, 30, 60], deltas: [10, 25, 50, 75, 90] } });
+    }
     return ok({ error: 'stubbed' });
   };
   const out = [];
@@ -163,6 +179,26 @@ DRIVER = r"""
     await wait(600);
     checkPairs('picked by hand', ['xFam']);
     eq('picking a family selects its first metric', c.xBase, c.firstMetric('skew_raw'));
+
+    // ── the skew curve / term panels, drawn ─────────────────────────────
+    const curve = async (setter, arg, key, measure, ytitle, zero) => {
+      c[setter](arg); await wait(700);
+      const ch = EQ_CHARTS[key];
+      eq(`${key} ${measure}: drawn`, !!ch, true);
+      if (!ch) return;
+      eq(`${key} ${measure}: y axis names the measure`, ch.options.scales.y.title.text, ytitle);
+      eq(`${key} ${measure}: zero reference line`, (ch.config.plugins || []).some(p => p.id === 'eqCurveZero'), zero);
+      eq(`${key} ${measure}: zero on the axis`, !zero || (ch.scales.y.min <= 0 && ch.scales.y.max >= 0), true);
+    };
+    await curve('setCbMeasure', 'raw', 'cb-skew', 'raw', 'raw skew · node iv − forward atm iv, vol pts', true);
+    await curve('setCbMeasure', 'rel', 'cb-skew', 'rel', 'relative skew · node iv / forward atm iv − 1, %', true);
+    await curve('setCbMeasure', 'iv', 'cb-skew', 'iv', 'iv, %', false);
+    await curve('setTermView', 'rel', 'cb-skew_term', 'rel', 'relative skew · node iv / forward atm iv − 1, %', true);
+    await curve('setTermView', 'raw', 'cb-skew_term', 'raw', 'raw skew · node iv − forward atm iv, vol pts', true);
+    await curve('setTermView', 'term', 'cb-term', 'iv', 'iv, %', false);
+    const btns = [...document.querySelectorAll('.seg-btn')].map(b => b.textContent.trim());
+    eq('curve selector buttons present, lower case',
+       ['iv', 'raw skew', 'relative skew'].every(t => btns.includes(t)), true);
 
     // ── the scatter tooltip ─────────────────────────────────────────────
     await wait(400);

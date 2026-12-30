@@ -1564,6 +1564,14 @@
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
                     x-text="fs ? '⤡' : '⤢'"></button>
+            <div class="seg">
+              <div class="seg-btn" :class="{on: cbMeasure === 'iv'}" @click="setCbMeasure('iv')"
+                   title="Implied vol by delta at this tenor: the smile.">iv</div>
+              <div class="seg-btn" :class="{on: cbMeasure === 'raw'}" @click="setCbMeasure('raw')"
+                   title="Raw skew: node IV − forward ATM IV, in vol points, each past day against its own ATM.">raw skew</div>
+              <div class="seg-btn" :class="{on: cbMeasure === 'rel'}" @click="setCbMeasure('rel')"
+                   title="Relative skew: node IV / forward ATM IV − 1, in %, each past day against its own ATM.">relative skew</div>
+            </div>
             <span class="eq-section-sub" x-text="cbSubtitle('skew')"></span>
             <div class="eq-spacer"></div>
             <span class="eq-section-sub" x-show="cbLoading.skew" x-cloak>loading…</span>
@@ -1573,11 +1581,17 @@
             <div class="panel-error" x-show="cbError.skew" x-cloak x-text="cbError.skew"></div>
           </div>
           <div class="eq-note" x-show="note" x-cloak>
-            IV by delta at this tenor, today against the band. put_delta is
+            IV by delta at this tenor, today against the band — or raw skew (node
+            IV − forward ATM IV, vol pts) or relative skew (node IV / forward ATM
+            IV − 1, %). ATM is <code>equity_atm</code> at k=0, not the 50-delta
+            node, which is why the 50 column does not sit on zero. put_delta is
             put-convention throughout: 25 is a 25Δ put, 75 is a 25Δ <em>call</em>.
             The band is a pointwise envelope across prior sessions, not a set of
             historical curves — a line tracing P95 at every delta is not a smile
-            that ever traded.
+            that ever traded. For a skew, each past session is measured against
+            its OWN ATM before the percentiles are taken, and with
+            "exclude extrapolated" a session is left out of the band when the
+            node or the ATM anchor (its 50-delta proxy) was fabricated.
           </div>
         </div>
 
@@ -1592,18 +1606,21 @@
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
                     x-text="fs ? '⤡' : '⤢'"></button>
             <div class="seg">
-              <div class="seg-btn" :class="{on: termKind === 'term'}"
-                   @click="setTermKind('term')"
-                   title="IV by tenor at the chosen deltas.">IV</div>
-              <div class="seg-btn" :class="{on: termKind === 'skew_term'}"
-                   @click="setTermKind('skew_term')"
-                   title="The put-wing slope by tenor. Whether the 21-day wing is rich relative to the 60-day wing is a different setup from both being rich together, and IV-by-tenor cannot separate them.">skew</div>
+              <div class="seg-btn" :class="{on: termView() === 'term'}"
+                   @click="setTermView('term')"
+                   title="IV by tenor at the chosen deltas.">iv</div>
+              <div class="seg-btn" :class="{on: termView() === 'raw'}"
+                   @click="setTermView('raw')"
+                   title="Raw skew by tenor: the wing's IV minus that tenor's forward ATM IV, in vol points. Whether the 21-day wing is rich relative to the 60-day wing is a different setup from both being rich together, and IV-by-tenor cannot separate them.">raw skew</div>
+              <div class="seg-btn" :class="{on: termView() === 'rel'}"
+                   @click="setTermView('rel')"
+                   title="Relative skew by tenor: the wing's IV over that tenor's forward ATM IV, minus one, in %.">relative skew</div>
             </div>
             <template x-if="termKind === 'skew_term'">
               <select class="eq-sel" style="max-width:95px"
                       x-effect="$nextTick(() => { $el.value = String(cbWing); })"
                       @change="setCbWing($event.target.value)"
-                      title="Which wing's slope by tenor. Whether the call wing is rich by tenor is a different question from the put wing.">
+                      title="Which wing's skew by tenor. Whether the call wing is rich by tenor is a different question from the put wing.">
                 <template x-for="w in cbWings" :key="'cw-'+w">
                   <option :value="w" x-text="deltaLabel(w)"></option>
                 </template>
@@ -1624,10 +1641,14 @@
                 from <code>equity_atm</code> — evaluated at k=0, not put_delta 50.</span>
             </template>
             <template x-if="termKind === 'skew_term'">
-              <span>Wing IV minus ATM IV, by tenor. A parallel shift in the whole
-                surface moves every tenor's IV and leaves every tenor's slope
-                alone, which is exactly why this is a separate view rather than
-                another series on the IV one.</span>
+              <span>The wing's raw skew (IV − forward ATM IV, vol pts) or relative
+                skew (IV / forward ATM IV − 1, %) by tenor, each tenor against its
+                own forward ATM. A parallel shift in the whole surface moves every
+                tenor's IV and leaves every tenor's skew alone, which is exactly why
+                this is a separate view rather than another series on the IV one.
+                Past sessions are measured against their own ATM; with "exclude
+                extrapolated" a session is left out when the node or the ATM anchor
+                (its 50-delta proxy) was fabricated.</span>
             </template>
           </div>
         </div>

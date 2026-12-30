@@ -611,18 +611,28 @@ async def main():
                               exclude_extrapolated=False, pool=pool)))
 
     # ── rows 6-8: the surface panels ─────────────────────────────────────
-    for kind in ("skew", "term", "skew_term"):
-        for ex in (True, False):
-            cases.append((f"curve-band {kind} excl={ex}",
-                          eivs.curve_band(ticker="AAPL", kind=kind, dte=30,
-                                          wing=25, deltas="25,75", date=None,
-                                          snapshot=None, window="1y",
-                                          exclude_extrapolated=ex, pool=pool)))
+    for kind, measures in (("skew", (None, "iv", "raw", "rel")), ("term", (None, "iv")),
+                           ("skew_term", (None, "raw", "rel"))):
+        for meas in measures:
+            for ex in (True, False):
+                for win in ("1y", "all"):
+                    cases.append((f"curve-band {kind} {meas} excl={ex} {win}",
+                                  eivs.curve_band(ticker="AAPL", kind=kind, dte=30,
+                                                  wing=25, deltas="25,75", date=None,
+                                                  snapshot=None, window=win,
+                                                  exclude_extrapolated=ex,
+                                                  measure=meas, pool=pool)))
     cases.append(("curve-band term, all window",
                   eivs.curve_band(ticker="AAPL", kind="term", dte=30, wing=25,
                                   deltas="10,25,75,90", date=None, snapshot=None,
                                   window="all", exclude_extrapolated=True,
-                                  pool=pool)))
+                                  measure=None, pool=pool)))
+    for kind, meas in (("term", "raw"), ("skew_term", "iv"), ("skew", "slope")):
+        must_400.append((f"curve-band refuses {kind} measure={meas}",
+                         eivs.curve_band(ticker="AAPL", kind=kind, dte=30, wing=25,
+                                         deltas="25,75", date=None, snapshot=None,
+                                         window="1y", exclude_extrapolated=True,
+                                         measure=meas, pool=pool)))
 
     for win in ("3m", "all"):
         cases.append((f"tent {win}",
@@ -670,7 +680,7 @@ async def main():
                                     snapshot=None, window=win, pool=pool)))
 
     must_400.append(("curve-band rejects an unknown kind",
-                     eivs.curve_band(ticker="AAPL", kind="nope", dte=30, wing=25,
+                     eivs.curve_band(ticker="AAPL", kind="nope", dte=30, wing=25, measure=None,
                                      deltas="25", date=None, snapshot=None,
                                      window="1y", exclude_extrapolated=True,
                                      pool=pool)))

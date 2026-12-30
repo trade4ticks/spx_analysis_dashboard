@@ -180,6 +180,9 @@ GATES = [
        note="grid views + z vs the pipeline's window_stats; parity script e2e"),
     _s("check_grid_z_parity.py", "--selftest",
        note="the VPS parity script's classifier and SQL (the live run is by hand)"),
+    # /curve-band's bands are SQL percentiles; this runs that SQL on DuckDB.
+    _s("check_curve_band.py",
+       note="skew curve / term: iv, raw, rel; own-ATM bands; flags; grid agreement"),
 
     # ── the scalp page ───────────────────────────────────────────────────
     _s("scalp_dryrun.py", note="meta/health/candidates/calibration",
@@ -381,10 +384,11 @@ COVERS = {
     "node --check":              [(r"files checked: (\d+)", 20)],                   # 26 (it checked 4)
     "equity_iv_dryrun":          [(r"cases: (\d+)", 70), (r"sql statements checked: (\d+)", 280)],  # 87, 380; 107, 491 (2026-12-30)
     "check_tenor_retarget":      [(r"retarget cases : (\d+)", 20)],                 # 27
-    "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 800)],       # 1,122 (2026-12-30)
-    "check_eq_pickers_ui":       [(r"equity IV pickers UI: (\d+) assertions", 110)],  # 144 (2026-12-30)
+    "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 850)],       # 1,140 (2026-12-30)
+    "check_eq_pickers_ui":       [(r"equity IV pickers UI: (\d+) assertions", 125)],  # 169 (2026-12-30)
     "check_grid_z":              [(r"grid z checks: (\d+)", 700)],                  # 937 (2026-12-30)
     "check_grid_z_parity":       [(r"parity selftest: (\d+) assertions", 15)],    # 20
+    "check_curve_band":          [(r"curve band checks: (\d+)", 320)],             # 432 (2026-12-30)
     "scalp_dryrun":              [(r"metrics: (\d+), failures", 20)],               # 29
     "check_scalp_fills":         [(r"parser cases: (\d+)", 9)],                     # 12
     "check_scalp_metrics":       [(r"files scanned: (\d+)", 2)],                    # 2

@@ -257,6 +257,47 @@ eq('grid z tooltip gives n valid', tz.includes('240 valid of the last 252 daily 
 eq('grid iv cell does not cite the ATM proxy', tz.includes('ATM anchor'), false);
 comp.zWindow = 63;
 
+// the skew curve and term panels: measure, units, labels, requests
+eq('curve default measure iv', comp.cbMeasure, 'iv');
+eq('term default view iv', comp.termView(), 'term');
+comp.cb = {};
+const CU = [];
+for (const m of ['iv', 'raw', 'rel']) { comp.cbMeasure = m; CU.push(comp.cbUnits('skew') + '|' + comp.cbYLabel('skew')); }
+eq('curve units + y labels', CU.join(' / '),
+   'vol_decimal|iv, % / vol_pts|raw skew · node iv − forward atm iv, vol pts / ratio_pct|relative skew · node iv / forward atm iv − 1, %');
+eq('curve x label no longer calls it a slope', comp.cbXLabel('skew_term'), 'tenor (days)');
+eq('curve tooltip iv 2dp', comp.fmt(0.7340, 'vol_decimal'), '73.40%');
+eq('curve tooltip raw 2dp', comp.fmt(0.0378, 'vol_pts'), '+3.78 vol pts');
+eq('curve tooltip rel 2dp', comp.fmt(0.0543, 'ratio_pct'), '+5.43%');
+comp.cb = { skew: { measure: 'rel', band: [{ n: 250 }], axis: { dte: 30 } },
+            skew_term: { measure: 'rel', band: [{ n: 250 }], axis: { wing: 25 } } };
+eq('curve subtitle rel', comp.cbSubtitle('skew'), '30d · relative skew · band from 250 prior sessions');
+eq('term subtitle rel', comp.cbSubtitle('skew_term'), '25Δ put / ATM − 1 · band from 250 prior sessions');
+comp.cb.skew_term.measure = 'raw';
+eq('term subtitle raw', comp.cbSubtitle('skew_term'), '25Δ put − ATM · band from 250 prior sessions');
+eq('the server echo decides the units', comp.cbUnits('skew'), 'ratio_pct');
+comp.cb = {};
+comp.selectedTicker = 'ADBE'; comp.cbMeasure = 'iv';
+sb.__urls = [];
+comp.setCbMeasure('raw');
+eq('curve request carries measure', decodeURIComponent(sb.__urls[0] || '').includes('kind=skew') && (sb.__urls[0] || '').includes('measure=raw'), true);
+comp.termKind = 'term'; comp.termMeasure = 'raw';
+sb.__urls = [];
+comp.setTermView('rel');
+eq('term view rel', [comp.termKind, comp.termMeasure, comp.termView()].join(','), 'skew_term,rel,rel');
+eq('term request carries measure=rel', (sb.__urls[0] || '').includes('kind=skew_term') && (sb.__urls[0] || '').includes('measure=rel'), true);
+sb.__urls = [];
+comp.setTermView('raw');
+eq('term raw <-> rel reloads', (sb.__urls[0] || '').includes('measure=raw') && comp.termView() === 'raw', true);
+sb.__urls = [];
+comp.setTermView('term');
+eq('term iv request has no measure', (sb.__urls[0] || '').includes('kind=term') && !(sb.__urls[0] || '').includes('measure='), true);
+eq('fab text names the ATM proxy', comp.cbFabText({ extrap: true, extrap_node: false, extrap_atm: true }, true),
+   'fabricated by the smile fit (the ATM anchor (its 50-delta proxy))');
+eq('fab text on iv is the node', comp.cbFabText({ extrap: true, extrap_node: true, extrap_atm: true }, false),
+   'fabricated by the smile fit (this node)');
+comp.cbMeasure = 'iv'; comp.termKind = 'term'; comp.termMeasure = 'raw';
+
 // unusual family filter
 comp.unusualFam = '';
 eq('unusual all', comp.unusualFamilies(), '');

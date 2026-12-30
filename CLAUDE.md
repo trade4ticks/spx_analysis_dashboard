@@ -1591,8 +1591,9 @@ strike-normalised slope (`skew`): `skew_raw_{t}d_{a}_{b}` = iv_a − iv_b
 with `_z_63` / `_z_252`. Positive = A is richer; `atm` is the forward ATM.
 Phases agreed with the user: **A** metric integration — done; **C** surface
 grid (raw/relative views, z estimator matching the pipeline) — done
-2026-12-30, awaiting the user's VPS parity run and browser review; **D** skew
-curves — not started.
+2026-12-30 (the user's VPS parity run: 31,088 comparisons, no calculation
+failure; the stale / missing stored z it found are all legacy IV metrics);
+**D** skew curves and term — done 2026-12-30, awaiting the user's review.
 - **Virtual raw put/call** (`skew_raw_{t}d_25p_25c`, `_10p_10c`): NOT stored —
   they are exactly −rr_{t}d_25 / −rr_{t}d_10, z included. `_add_virtual` in
   `equity_iv.py` adds catalog entries (`virtual: {source, sign}`) only where
@@ -1658,10 +1659,33 @@ curves — not started.
   (start-of-dataset vs GAP, partial days) and per-bucket retention from
   equity_atm. `--selftest` is a gate; `check_grid_z` runs the live path end
   to end over a fake database with planted defects.
+- **Phase D, `/curve-band`** gained `measure`: `skew` (by delta) takes
+  `iv` (default, its SQL untouched) | `raw` | `rel`; `skew_term` (by tenor at
+  a wing) takes `raw` (default, as before) | `rel`; `term` is iv only; any
+  other pairing is a 400. Today's skew values are computed by the grid's own
+  `grid_measure`, so curve, grid and stored columns are one number. History:
+  SQL (`_SKEW_SQL`) transforms each past row by the ATM of its OWN (date,
+  snapshot, dte) before `percentile_cont`; non-finite inputs and an ATM below
+  1e-12 (relative) are NULL, never a NaN in a percentile. With exclude
+  extrapolated a skew row is dropped when the node OR the 50-delta ATM proxy
+  was fabricated (`_PROXY_JOIN`); IV rows only for the node. That is the BAND
+  policy and differs from the z's on purpose (the z includes extrapolated
+  history) — do not unify them. The term-skew band therefore now also drops
+  proxy-fabricated sessions, which it did not before. Page: `cbMeasure`,
+  `termMeasure` (`termKind` stays term | skew_term; `termView`/
+  `setTermView`), units vol_pts / ratio_pct, a y-axis title per measure,
+  `eqCurveZero` (zero inclusive; the axis `beginAtZero` for skew), "slope"
+  wording for raw skew removed.
+- **Known, not fixed** (pre-existing, outside Phase D's remit): the IV band
+  SQL has no NaN guard — a NaN IV in `equity_surface` is counted in `n` and
+  sorts above every value, so it shifts the upper percentiles.
+  `check_curve_band` models that behaviour for the IV measure and says so.
 - Gates: `equity_iv_dryrun` (`check_skew_families`), `check_tenor_retarget`
   (virtual + new families), `check_eq_skew_display` (node, shipped JS),
   `check_eq_pickers_ui` (Edge: every picker pair on load, late render,
-  preset, tenor, in code, by hand; the cluster tooltip).
+  preset, tenor, in code, by hand; the cluster tooltip; the curve panels per
+  measure), `check_curve_band` (the handler's REAL SQL on DuckDB vs numpy
+  percentiles; also the grid's spine SQL and z on a real engine).
 
 ## The topbar nav: six categories (2026-09-24)
 

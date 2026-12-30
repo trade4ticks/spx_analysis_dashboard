@@ -145,6 +145,31 @@ def _band_of(row, alias):
 
 # ── Row 6: three "today vs history" band panels ─────────────────────────────
 
+# Raw / relative skew in SQL, for the HISTORICAL bands only: the same
+# definitions as grid_measure (and the pipeline), each node over the ATM of its
+# own (date, snapshot, dte) -- `a` is joined on all four. Non-finite inputs are
+# NULL rather than a NaN that would sort above every value and drag a
+# percentile (Postgres orders NaN last). Today's values are computed in Python
+# by grid_measure itself, so the curve and the grid cannot disagree.
+CURVE_MEASURES = ("iv", "raw", "rel")
+_FINITE = ("s.iv <> 'NaN'::float8 AND a.atm_iv <> 'NaN'::float8 "
+           "AND s.iv <> 'Infinity'::float8 AND s.iv <> '-Infinity'::float8 "
+           "AND a.atm_iv <> 'Infinity'::float8 AND a.atm_iv <> '-Infinity'::float8")
+_SKEW_SQL = {
+    "raw": f"(CASE WHEN {_FINITE} THEN s.iv - a.atm_iv END)",
+    "rel": (f"(CASE WHEN {_FINITE} AND a.atm_iv >= {MIN_IV_DENOMINATOR!r} "
+            f"THEN s.iv / a.atm_iv - 1.0 END)"),
+}
+# The ATM anchor's extrapolation proxy: the 50-delta node of the same (date,
+# snapshot, dte), as the pipeline flags it. A missing proxy node is "not
+# flagged" (the pipeline's None -> COALESCE false).
+_PROXY_JOIN = (f"LEFT JOIN {{surface}} px ON px.ticker = s.ticker "
+               f"AND px.trade_date = s.trade_date AND px.snapshot = s.snapshot "
+               f"AND px.dte = s.dte AND px.put_delta = {{proxy}} ")
+_ATM_JOIN = ("JOIN {atm} a ON a.ticker = s.ticker AND a.trade_date = s.trade_date "
+             "AND a.snapshot = s.snapshot AND a.dte = s.dte ")
+_ATM_LJOIN = "LEFT " + _ATM_JOIN
+
 @router.get("/curve-band")
 async def curve_band(
     ticker:               str  = Query(...),
@@ -156,21 +181,39 @@ async def curve_band(
     snapshot:             str  = Query(None),
     window:               str  = Query("1y"),
     exclude_extrapolated: bool = Query(True),
+    measure:              str  = Query(None, description="skew: iv|raw|rel (default iv); "
+                                                         "skew_term: raw|rel (default raw)"),
     pool=Depends(get_oi_pool),
 ):
     """Today's curve against its own historical band. Two of row 6's panels.
 
     kind:
-      skew       IV by delta at one tenor. The smile.
+      skew       one tenor, by delta. `measure`:
+                   iv   node IV -- the smile (the default, unchanged)
+                   raw  raw skew: node IV − forward ATM IV
+                   rel  relative skew: node IV / forward ATM IV − 1
       term       IV by tenor at chosen deltas, plus the ATM line from
                  equity_atm. The term structure.
-      skew_term  the PUT-WING SLOPE by tenor: iv(wing) - atm_iv, per tenor.
+      skew_term  one wing, by tenor: raw skew (the default, as it always
+                 was -- a raw SPREAD, not a slope) or `measure=rel`.
+
+    Raw and relative skew are grid_measure's definitions, so at a shared node
+    the curve, the grid and the stored skew_raw / skew_rel columns are the
+    same number. ATM is equity_atm at k=0 of the same tenor and snapshot,
+    never the 50-delta node, and the 50-delta node is not forced to zero.
+
+    HISTORY: every past observation is transformed with ITS OWN contemporaneous
+    ATM before the percentiles are taken. With exclude_extrapolated, a skew
+    observation is dropped when either input was fabricated -- the node, or
+    ATM by its 50-delta proxy -- and an IV observation when its node was (as
+    before). This is the BAND policy; the grid's z includes extrapolated
+    history on purpose, as the stored z does. Two policies, both deliberate.
 
     That last one is a separate toggle rather than a second series on `term`
     because it answers a different question. Whether the 21-day wing is rich
     relative to the 60-day wing is a different setup from both being rich
     together, and IV-by-tenor cannot separate them — a parallel shift in the
-    whole surface moves every tenor's IV and leaves every tenor's SLOPE alone.
+    whole surface moves every tenor's IV and leaves every tenor's SKEW (wing − ATM) alone.
 
     The band is P5/P25/P50/P75/P95 across prior sessions at each x, so it is
     a pointwise envelope, NOT a set of historical curves. A curve tracing the
@@ -181,9 +224,22 @@ async def curve_band(
         return {"error": "OI database not configured", "points": []}
     if kind not in ("skew", "term", "skew_term"):
         raise HTTPException(400, f"kind must be skew|term|skew_term, got {kind!r}")
+    if measure is None:
+        measure = {"skew": "iv", "term": "iv", "skew_term": "raw"}[kind]
+    allowed = {"skew": CURVE_MEASURES, "term": ("iv",), "skew_term": ("raw", "rel")}[kind]
+    if measure not in allowed:
+        raise HTTPException(400, f"measure for kind={kind} must be one of "
+                                 f"{'|'.join(allowed)}, got {measure!r}")
 
     ax = await _axes(pool, ticker)
     keep = "" if not exclude_extrapolated else " AND NOT s.extrapolated"
+    skewish = measure in ("raw", "rel")
+    if skewish:
+        sexpr = _SKEW_SQL[measure]
+        px_join = _PROXY_JOIN.format(surface=SURFACE_TABLE, proxy=ATM_PROXY_NODE)
+        # Both inputs: the node AND the ATM anchor's proxy.
+        keep_skew = ("" if not exclude_extrapolated else
+                     " AND NOT s.extrapolated AND NOT COALESCE(px.extrapolated, false)")
 
     async with pool.acquire() as conn:
         d, snap = await _resolve_slice(conn, date, snapshot)
@@ -196,7 +252,41 @@ async def curve_band(
             hist_args.append(start)
             hist_where += f" AND s.trade_date >= ${len(hist_args)}"
 
-        if kind == "skew":
+        if kind in ("skew", "skew_term") and skewish:
+            # One shape for both skew panels: by delta at a tenor, or by tenor
+            # at a wing. Today's rows carry both inputs and both flags, and the
+            # value is computed below by grid_measure.
+            if kind == "skew":
+                use_dte = _nearest(ax["dtes"], dte)
+                if use_dte is None:
+                    return {"error": "equity_surface has no tenors", "points": []}
+                xcol, fixed, fixed_v, order = "s.put_delta", "s.dte", use_dte, "s.put_delta"
+                axis = {"label": "put_delta", "dte": use_dte}
+            else:
+                use_wing = _nearest(ax["deltas"], wing)
+                xcol, fixed, fixed_v, order = "s.dte", "s.put_delta", use_wing, "s.dte"
+                axis = {"label": "dte", "wing": use_wing}
+            today = await conn.fetch(
+                f"SELECT {xcol} AS x, s.iv, a.atm_iv, s.strike, s.extrapolated, "
+                f"       COALESCE(px.extrapolated, false) AS px_extrapolated "
+                f"FROM {SURFACE_TABLE} s "
+                f"{_ATM_LJOIN.format(atm=ATM_TABLE)}{px_join}"
+                f"WHERE s.ticker = $1 AND s.trade_date = $2 AND s.snapshot = $3 "
+                f"  AND {fixed} = $4 ORDER BY {order}",
+                ticker, d, snap, fixed_v,
+            )
+            band = await conn.fetch(
+                f"SELECT {xcol} AS x, {_band_aggs(sexpr, 'b')} "
+                f"FROM {SURFACE_TABLE} s "
+                f"{_ATM_JOIN.format(atm=ATM_TABLE)}{px_join}"
+                f"WHERE s.ticker = $1 AND s.snapshot = $2 AND s.trade_date < $3"
+                f"{keep_skew}"
+                + (f" AND s.trade_date >= $5" if start else "")
+                + f" AND {fixed} = $4 GROUP BY {xcol} ORDER BY {xcol}",
+                *([ticker, BASELINE_SNAPSHOT, d, fixed_v] + ([start] if start else [])),
+            )
+
+        elif kind == "skew":
             use_dte = _nearest(ax["dtes"], dte)
             if use_dte is None:
                 return {"error": "equity_surface has no tenors", "points": []}
@@ -217,7 +307,7 @@ async def curve_band(
             )
             axis = {"label": "put_delta", "dte": use_dte}
 
-        elif kind == "term":
+        else:  # term
             want = [int(x) for x in deltas.split(",") if x.strip().lstrip("-").isdigit()]
             want = [dl for dl in want if dl in ax["deltas"]]
             if not want:
@@ -239,31 +329,6 @@ async def curve_band(
                 *hist_args, want,
             )
             axis = {"label": "dte", "deltas": want}
-
-        else:  # skew_term
-            use_wing = _nearest(ax["deltas"], wing)
-            slope = "(s.iv - a.atm_iv)"
-            today = await conn.fetch(
-                f"SELECT s.dte AS x, {slope} AS v, s.strike, s.extrapolated "
-                f"FROM {SURFACE_TABLE} s "
-                f"JOIN {ATM_TABLE} a ON a.ticker = s.ticker "
-                f" AND a.trade_date = s.trade_date AND a.snapshot = s.snapshot "
-                f" AND a.dte = s.dte "
-                f"WHERE s.ticker = $1 AND s.trade_date = $2 AND s.snapshot = $3 "
-                f"  AND s.put_delta = $4 ORDER BY s.dte",
-                ticker, d, snap, use_wing,
-            )
-            band = await conn.fetch(
-                f"SELECT s.dte AS x, {_band_aggs(slope, 'b')} "
-                f"FROM {SURFACE_TABLE} s "
-                f"JOIN {ATM_TABLE} a ON a.ticker = s.ticker "
-                f" AND a.trade_date = s.trade_date AND a.snapshot = s.snapshot "
-                f" AND a.dte = s.dte "
-                f"WHERE {hist_where} AND s.put_delta = ${len(hist_args) + 1} "
-                f"GROUP BY s.dte ORDER BY s.dte",
-                *hist_args, use_wing,
-            )
-            axis = {"label": "dte", "wing": use_wing}
 
         # The ATM line, which does not come from equity_surface at all.
         atm_today, atm_band = [], []
@@ -289,6 +354,16 @@ async def curve_band(
     def pack(rows, keyed):
         out = []
         for r in rows:
+            if skewish:
+                # The grid's own function: one definition of raw / relative.
+                v = grid_measure(measure, r["iv"], r["atm_iv"])
+                node_ex, atm_ex = bool(r["extrapolated"]), bool(r["px_extrapolated"])
+                out.append({"x": int(r["x"]), "v": v,
+                            **({"strike": float(r["strike"])} if r["strike"] is not None else {}),
+                            "extrap": node_ex or atm_ex,
+                            "extrap_node": node_ex, "extrap_atm": atm_ex,
+                            "iv": _finite(r["iv"]), "atm_iv": _finite(r["atm_iv"])})
+                continue
             item = {"x": int(r["x"]),
                     "v": None if r["v"] is None else float(r["v"])}
             if "strike" in r.keys() and r["strike"] is not None:
@@ -312,7 +387,7 @@ async def curve_band(
     keyed = kind == "term"
     return {
         "ticker": ticker, "date": str(d), "snapshot": snap,
-        "kind": kind, "window": window, "axis": axis,
+        "kind": kind, "measure": measure, "window": window, "axis": axis,
         "today": pack(today, keyed),
         "band":  packband(band, keyed),
         "atm_today": [{"x": int(r["x"]),

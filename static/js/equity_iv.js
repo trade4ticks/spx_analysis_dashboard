@@ -381,6 +381,24 @@ const eqZeroLines = {
   },
 };
 
+/* The zero line for a skew curve. eqZeroLines draws only when zero is strictly
+ * inside the range; a skew axis starts at zero when every value is one sign,
+ * and the reference must still be there, so this draws at zero inclusive. */
+const eqCurveZero = {
+  id: 'eqCurveZero',
+  beforeDatasetsDraw(chart) {
+    const { ctx, scales } = chart;
+    if (!scales.y || scales.y.min > 0 || scales.y.max < 0) return;
+    const py = scales.y.getPixelForValue(0);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(scales.x.left, py); ctx.lineTo(scales.x.right, py); ctx.stroke();
+    ctx.restore();
+  },
+};
+
 /* Selective direct labels: the handful of dots furthest from the centre,
  * plus whatever is selected. Never a label on every point — at 121 tickers
  * that is a wall of text, not a chart. */
@@ -866,6 +884,11 @@ document.addEventListener('alpine:init', () => {
     dteOptions: [],
     cbWing: 25,
     termKind: 'term',          // term | skew_term
+    // The skew curve's measure (iv is the smile, the default) and the term
+    // panel's skew measure. Raw skew is node IV − forward ATM IV; relative is
+    // node IV / forward ATM IV − 1 -- the grid's definitions.
+    cbMeasure: 'iv',           // iv | raw | rel
+    termMeasure: 'raw',        // raw | rel (the skew_term view)
     termDeltas: [25, 75],
 
     tent: null, tentLoading: false, tentError: '',
@@ -3469,10 +3492,11 @@ document.addEventListener('alpine:init', () => {
     async loadCurveBand(kind) {
       this.cbLoading[kind] = true; this.cbError[kind] = '';
       try {
-        const j = await eqGetJson('/api/equity-iv/curve-band?' + this._sq({
-          kind, dte: this.pageTenor, wing: this.cbWing,
-          deltas: this.termDeltas.join(','),
-        }));
+        const extra = { kind, dte: this.pageTenor, wing: this.cbWing,
+                        deltas: this.termDeltas.join(',') };
+        if (kind === 'skew') extra.measure = this.cbMeasure;
+        if (kind === 'skew_term') extra.measure = this.termMeasure;
+        const j = await eqGetJson('/api/equity-iv/curve-band?' + this._sq(extra));
         if (j.error) { this.cbError[kind] = j.error; this.cb[kind] = null; }
         else {
           this.cb[kind] = j;
@@ -3484,6 +3508,24 @@ document.addEventListener('alpine:init', () => {
       } finally {
         this.cbLoading[kind] = false;
       }
+    },
+
+    setCbMeasure(m) {
+      if (this.cbMeasure === m) return;
+      this.cbMeasure = m;
+      this.loadCurveBand('skew');
+    },
+
+    /* The term panel's three views: iv by tenor, or one wing's raw or
+     * relative skew by tenor. termKind stays term | skew_term. */
+    termView() { return this.termKind === 'term' ? 'term' : this.termMeasure; },
+
+    setTermView(v) {
+      if (v === 'term') return this.setTermKind('term');
+      if (this.termKind === 'skew_term' && this.termMeasure === v) return;
+      this.termMeasure = v;
+      if (this.termKind === 'skew_term') this.loadCurveBand('skew_term');
+      else this.setTermKind('skew_term');
     },
 
     setTermKind(k) {
@@ -3775,9 +3817,13 @@ document.addEventListener('alpine:init', () => {
       }
 
       const self = this;
+      const units = this.cbUnits(kind);
+      const skewish = units !== 'vol_decimal';
+      const todayAt = i => at(j.today, xs[i], null);
       EQ_CHARTS[key] = new Chart(el.getContext('2d'), {
         type: 'line',
         data: { labels: xs.map(x => String(x)), datasets },
+        plugins: skewish ? [eqCurveZero] : [],
         options: {
           responsive: true, maintainAspectRatio: false, animation: false,
           layout: { padding: { right: 10 } },
@@ -3787,7 +3833,11 @@ document.addEventListener('alpine:init', () => {
                           color: '#8a8a8a', font: { size: 10 } },
                  ticks: { maxTicksLimit: 10, maxRotation: 0 },
                  grid: { display: false } },
-            y: { ticks: { callback: v => self.fmtShort(v, 'vol_decimal') },
+            y: { ticks: { callback: v => self.fmtShort(v, units) },
+                 // A skew is read against zero, so zero is always on the axis.
+                 beginAtZero: skewish,
+                 title: { display: true, text: self.cbYLabel(kind),
+                          color: '#8a8a8a', font: { size: 10 } },
                  grid: { color: 'rgba(255,255,255,0.05)' } },
           },
           plugins: {
@@ -3813,7 +3863,12 @@ document.addEventListener('alpine:init', () => {
               // five-line tooltip into a twenty-line one.
               filter: it => !/ P\d+$/.test(it.dataset.label),
               callbacks: {
-                label: it => `${it.dataset.label}  ${self.fmt(it.parsed.y, 'vol_decimal')}`,
+                label: it => {
+                  const s = `${it.dataset.label}  ${self.fmt(it.parsed.y, units)}`;
+                  if (keyed || it.dataset.label !== 'today') return s;
+                  const t = todayAt(it.dataIndex);
+                  return s + (t && t.extrap ? '  · ' + self.cbFabText(t, skewish) : '');
+                },
               },
             },
           },
@@ -3823,8 +3878,35 @@ document.addEventListener('alpine:init', () => {
 
     cbXLabel(kind) {
       if (kind === 'skew') return 'put_delta  (25 = 25Δ put, 75 = 25Δ call)';
-      if (kind === 'skew_term') return 'tenor (days)  ·  wing IV − ATM IV';
       return 'tenor (days)';
+    },
+
+    /** The measure a curve panel is showing: the server's echo once loaded. */
+    cbMeasureOf(kind) {
+      const j = this.cb[kind];
+      if (j && j.measure) return j.measure;
+      return kind === 'skew' ? this.cbMeasure : kind === 'skew_term' ? this.termMeasure : 'iv';
+    },
+
+    /** Display units, the Phase A/C ones: iv %, raw vol pts, relative %. */
+    cbUnits(kind) {
+      const m = this.cbMeasureOf(kind);
+      return m === 'raw' ? 'vol_pts' : m === 'rel' ? 'ratio_pct' : 'vol_decimal';
+    },
+
+    cbYLabel(kind) {
+      const m = this.cbMeasureOf(kind);
+      if (m === 'raw') return 'raw skew · node iv − forward atm iv, vol pts';
+      if (m === 'rel') return 'relative skew · node iv / forward atm iv − 1, %';
+      return 'iv, %';
+    },
+
+    /** Why today's point is marked: a skew rests on the node AND the ATM. */
+    cbFabText(t, skewish) {
+      const why = [];
+      if (skewish ? t.extrap_node : t.extrap) why.push('this node');
+      if (skewish && t.extrap_atm) why.push('the ATM anchor (its 50-delta proxy)');
+      return `fabricated by the smile fit (${why.join(' and ') || 'this node'})`;
     },
 
     /** put_delta in the language of the trade. 75 is a 25-delta CALL. */
@@ -3839,8 +3921,12 @@ document.addEventListener('alpine:init', () => {
       if (!j) return '';
       const n = j.band.length ? Math.max(...j.band.map(b => b.n || 0)) : 0;
       const a = j.axis || {};
-      const what = kind === 'skew' ? `${a.dte}d`
-                 : kind === 'skew_term' ? `${this.deltaLabel(a.wing)} − ATM`
+      const m = this.cbMeasureOf(kind);
+      const what = kind === 'skew'
+                   ? `${a.dte}d` + (m === 'raw' ? ' · raw skew' : m === 'rel' ? ' · relative skew' : '')
+                 : kind === 'skew_term'
+                   ? (m === 'rel' ? `${this.deltaLabel(a.wing)} / ATM − 1`
+                                  : `${this.deltaLabel(a.wing)} − ATM`)
                  : (a.deltas || []).map(d => this.deltaLabel(d)).join(', ');
       return `${what} · band from ${n} prior sessions`;
     },
