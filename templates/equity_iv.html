@@ -687,12 +687,12 @@
           <span class="eq-lbl">X</span>
           <select class="eq-sel" x-model="xFam" @change="onFamilyChange('x')">
             <template x-for="f in familyOptions()" :key="'xf-'+f">
-              <option :value="f" x-text="famLabel(f)"></option>
+              <option :value="f" :selected="xFam === f" x-text="famLabel(f)"></option>
             </template>
           </select>
           <select class="eq-sel" x-model="xBase" @change="onAxisChange()">
             <template x-for="m in metricsFor(xFam)" :key="'xm-'+m.column_name">
-              <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+              <option :value="m.column_name" :selected="xBase === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
             </template>
           </select>
           <div class="p-seg">
@@ -706,12 +706,12 @@
           <span class="eq-lbl">Y</span>
           <select class="eq-sel" x-model="yFam" @change="onFamilyChange('y')">
             <template x-for="f in familyOptions()" :key="'yf-'+f">
-              <option :value="f" x-text="famLabel(f)"></option>
+              <option :value="f" :selected="yFam === f" x-text="famLabel(f)"></option>
             </template>
           </select>
           <select class="eq-sel" x-model="yBase" @change="onAxisChange()">
             <template x-for="m in metricsFor(yFam)" :key="'ym-'+m.column_name">
-              <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+              <option :value="m.column_name" :selected="yBase === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
             </template>
           </select>
           <div class="p-seg">
@@ -725,7 +725,7 @@
           <select class="eq-sel" x-model="colorBase" @change="onAxisChange()" style="max-width:180px">
             <option value="">none</option>
             <template x-for="m in colorChoices()" :key="'cm-'+m.column_name">
-              <option :value="m.column_name" x-text="metricLabel(m.column_name)"></option>
+              <option :value="m.column_name" :selected="colorBase === m.column_name" x-text="metricLabel(m.column_name)"></option>
             </template>
           </select>
           <div class="eq-ramp" x-show="colorBase">
@@ -807,7 +807,7 @@
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
                     x-text="fs ? '⤡' : '⤢'"></button>
-            <span class="eq-section-sub" x-text="histCol()"></span>
+            <span class="eq-section-sub" x-text="metricLabel(histCol())"></span>
           </div>
           <div class="eq-ts-wrap eq-quad-canvas">
             <canvas id="eq-hist"></canvas>
@@ -834,7 +834,7 @@
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
                     x-text="fs ? '⤡' : '⤢'"></button>
-            <span class="eq-section-sub" x-text="breadthCol() + ' · 60 sessions'"></span>
+            <span class="eq-section-sub" x-text="metricLabel(breadthCol()) + ' · 60 sessions'"></span>
             <span class="eq-section-sub" x-show="breadthLoading" x-cloak>…</span>
           </div>
           <div class="eq-ts-wrap eq-quad-canvas">
@@ -983,7 +983,7 @@
             <button class="eq-fs" @click="fs = !fs; relayout()"
                     :title="fs ? 'Exit full screen (Esc)' : 'Full screen'"
                     x-text="fs ? '⤡' : '⤢'"></button>
-            <span class="eq-section-sub" x-text="vrpCol() + ' > 0 · 60 sessions'"></span>
+            <span class="eq-section-sub" x-text="metricLabel(vrpCol()) + ' > 0 · 60 sessions'"></span>
             <span class="eq-section-sub" x-show="vrpLoading" x-cloak>…</span>
           </div>
           <div class="eq-ts-wrap eq-quad-canvas">
@@ -1024,12 +1024,12 @@
             <span class="eq-lbl">Add column</span>
             <select class="eq-sel" x-model="pickFam" @change="pickBase = firstMetric(pickFam)">
               <template x-for="f in familyOptions()" :key="'pf-'+f">
-                <option :value="f" x-text="famLabel(f)"></option>
+                <option :value="f" :selected="pickFam === f" x-text="famLabel(f)"></option>
               </template>
             </select>
             <select class="eq-sel" x-model="pickBase">
               <template x-for="m in metricsFor(pickFam)" :key="'pm-'+m.column_name">
-                <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+                <option :value="m.column_name" :selected="pickBase === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
               </template>
             </select>
             <div class="p-seg">
@@ -1089,12 +1089,12 @@
               <span class="eq-lbl">Filter</span>
               <select class="eq-sel" x-model="filtFam" @change="filtBase = firstMetric(filtFam)">
                 <template x-for="f in familyOptions()" :key="'ff-'+f">
-                  <option :value="f" x-text="famLabel(f)"></option>
+                  <option :value="f" :selected="filtFam === f" x-text="famLabel(f)"></option>
                 </template>
               </select>
               <select class="eq-sel" x-model="filtBase">
                 <template x-for="m in metricsFor(filtFam)" :key="'fm-'+m.column_name">
-                  <option :value="m.column_name" x-text="metricLabel(m.column_name)"></option>
+                  <option :value="m.column_name" :selected="filtBase === m.column_name" x-text="metricLabel(m.column_name)"></option>
                 </template>
               </select>
               <div class="p-seg">
@@ -1363,12 +1363,12 @@
             <select class="eq-sel" x-model="railFam" @change="railBase = firstMetric(railFam)"
                     style="max-width:130px">
               <template x-for="f in familyOptions()" :key="'rf-'+f">
-                <option :value="f" x-text="famLabel(f)"></option>
+                <option :value="f" :selected="railFam === f" x-text="famLabel(f)"></option>
               </template>
             </select>
             <select class="eq-sel" x-model="railBase" style="max-width:170px">
               <template x-for="m in metricsFor(railFam)" :key="'rm-'+m.column_name">
-                <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+                <option :value="m.column_name" :selected="railBase === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
               </template>
             </select>
             <button class="btn" @click="addRail()">+</button>
@@ -1452,12 +1452,12 @@
             <select class="eq-sel" x-model="serFam" @change="serBase = firstMetric(serFam)"
                     style="max-width:130px">
               <template x-for="f in familyOptions()" :key="'tf-'+f">
-                <option :value="f" x-text="famLabel(f)"></option>
+                <option :value="f" :selected="serFam === f" x-text="famLabel(f)"></option>
               </template>
             </select>
             <select class="eq-sel" x-model="serBase" style="max-width:180px">
               <template x-for="m in metricsFor(serFam)" :key="'tm-'+m.column_name">
-                <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+                <option :value="m.column_name" :selected="serBase === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
               </template>
             </select>
             <button class="btn" @click="addSeries(serBase)"
@@ -1761,13 +1761,13 @@
             <select class="eq-sel" style="max-width:120px" x-model="tsFamX"
                     @change="onTsFamily('x')">
               <template x-for="f in familyOptions()" :key="'tsxf-'+f">
-                <option :value="f" x-text="famLabel(f)"></option>
+                <option :value="f" :selected="tsFamX === f" x-text="famLabel(f)"></option>
               </template>
             </select>
             <select class="eq-sel" style="max-width:165px" x-model="tsBaseX"
                     @change="loadTimeScatter()">
               <template x-for="m in metricsFor(tsFamX)" :key="'tsxm-'+m.column_name">
-                <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+                <option :value="m.column_name" :selected="tsBaseX === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
               </template>
             </select>
             <div class="p-seg">
@@ -1781,13 +1781,13 @@
             <select class="eq-sel" style="max-width:120px" x-model="tsFamY"
                     @change="onTsFamily('y')">
               <template x-for="f in familyOptions()" :key="'tsyf-'+f">
-                <option :value="f" x-text="famLabel(f)"></option>
+                <option :value="f" :selected="tsFamY === f" x-text="famLabel(f)"></option>
               </template>
             </select>
             <select class="eq-sel" style="max-width:165px" x-model="tsBaseY"
                     @change="loadTimeScatter()">
               <template x-for="m in metricsFor(tsFamY)" :key="'tsym-'+m.column_name">
-                <option :value="m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
+                <option :value="m.column_name" :selected="tsBaseY === m.column_name" x-text="metricLabel(m.column_name)" :title="m.description"></option>
               </template>
             </select>
             <div class="p-seg">

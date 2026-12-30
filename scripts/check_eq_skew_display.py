@@ -128,10 +128,10 @@ const commit = (base, val, z, op) => {
 };
 let f = commit('skew_raw_30d_25p_atm', '3.5');
 eq('raw stored', f.v, '0.035');
-eq('raw chip', comp.filterText(f), '30d · 25P − ATM gt 3.5 vol pts');
+eq('raw chip', comp.filterText(f), 'raw skew · 30d · 25P − ATM gt 3.5 vol pts');
 f = commit('skew_rel_30d_25p_25c', '5.43');
 eq('rel stored', f.v, '0.0543');
-eq('rel chip', comp.filterText(f), '30d · 25P / 25C − 1 gt 5.43%');
+eq('rel chip', comp.filterText(f), 'relative skew · 30d · 25P / 25C − 1 gt 5.43%');
 f = commit('skew_raw_30d_25p_25c', '-2');
 eq('virtual raw stored', f.v, '-0.02');
 f = commit('skew_raw_30d_25p_atm', '1.5', true);
@@ -168,7 +168,7 @@ comp.reloadAll = () => {};
 comp.applyStructure({ tenor: 30, key: 'k', name: 'n',
   scanner_filters: [{ b: 'skew_rel_30d_10p_10c', op: 'lt', v: '0.25' },
                     { b: 'iv_30d_atm', op: 'gt', v: '0.4' }] });
-eq('preset chip rel', comp.filterText(comp.scanFilters[0]), '30d · 10P / 10C − 1 lt 25%');
+eq('preset chip rel', comp.filterText(comp.scanFilters[0]), 'relative skew · 30d · 10P / 10C − 1 lt 25%');
 eq('preset chip other', comp.filterText(comp.scanFilters[1]), 'iv_30d_atm gt 0.4');
 const body = comp.currentStructureBody();
 eq('saved back stored rel', body.scanner_filters[0].v, '0.25');
@@ -176,13 +176,27 @@ eq('saved back stored other', body.scanner_filters[1].v, '0.4');
 
 // pickers
 const opts = comp.familyOptions();
-eq('family order', opts.slice(0, 3).join(','), 'skew_raw,skew_rel,skew');
+const shown = opts.map(f => comp.famLabel(f));
+eq('family order is alphabetical by label', shown.join('|'), shown.slice().sort((a, b) => a.localeCompare(b)).join('|'));
+eq('family labels are lower case', shown.every(l => l === l.toLowerCase()), true);
 eq('family options complete', opts.length, P.families.length);
 eq('families untouched', comp.families.join(','), P.families.join(','));
-eq('famLabel raw', comp.famLabel('skew_raw'), 'Raw Skew');
-eq('famLabel rel', comp.famLabel('skew_rel'), 'Relative Skew');
-eq('famLabel slope', comp.famLabel('skew'), 'Skew Slope');
+eq('famLabel raw', comp.famLabel('skew_raw'), 'raw skew');
+eq('famLabel rel', comp.famLabel('skew_rel'), 'relative skew');
+eq('famLabel slope', comp.famLabel('skew'), 'skew slope');
 eq('famLabel other', comp.famLabel('risk_reversal'), 'risk_reversal');
+
+// family follows metric: the shipped defaults, then programmatic changes
+comp.serFam = 'skew'; comp.serBase = 'iv_30d_atm';            // the shipped drift
+comp.xFam = 'realized_vol'; comp.xBase = 'skew_raw_30d_25p_atm';
+comp.railFam = 'skew'; comp.railBase = 'skew_rel_30d_10p_10c';
+comp.syncFamilies();
+eq('sync ser', comp.serFam, 'level_iv');
+eq('sync ser keeps the metric', comp.serBase, 'iv_30d_atm');
+eq('sync x', comp.xFam, 'skew_raw');
+eq('sync rail', comp.railFam, 'skew_rel');
+const pairsOk = P.pairs.every(([f, b]) => !comp.byCol[comp[b]] || comp[f] === comp.byCol[comp[b]].family);
+eq('every picker pair agrees after sync', pairsOk, true);
 
 // unusual family filter
 comp.unusualFam = '';
@@ -205,20 +219,24 @@ console.log(JSON.stringify({n, fails}));
 
 # (column, label) -- the approved formats, one per shape
 LABELS = [
-    ("skew_raw_30d_25p_atm", "30d · 25P − ATM"),
-    ("skew_raw_7d_10p_25p", "7d · 10P − 25P"),
-    ("skew_raw_90d_25c_atm", "90d · 25C − ATM"),
-    ("skew_raw_14d_10c_atm_z_252", "14d · 10C − ATM ·z252"),
-    ("skew_raw_30d_25p_25c", "30d · 25P − 25C"),
-    ("skew_raw_60d_10p_10c_z_63", "60d · 10P − 10C ·z63"),
-    ("skew_rel_30d_25p_atm", "30d · 25P / ATM − 1"),
-    ("skew_rel_21d_10p_10c", "21d · 10P / 10C − 1"),
-    ("skew_rel_30d_25p_25c_z_63", "30d · 25P / 25C − 1 ·z63"),
-    ("skew_30d_25p_atm", "30d · 25P→ATM slope"),
-    ("skew_30d_atm_25c_z_63", "30d · ATM→25C slope ·z63"),
+    ("skew_raw_30d_25p_atm", "raw skew · 30d · 25P − ATM"),
+    ("skew_raw_7d_10p_25p", "raw skew · 7d · 10P − 25P"),
+    ("skew_raw_90d_25c_atm", "raw skew · 90d · 25C − ATM"),
+    ("skew_raw_14d_10c_atm_z_252", "raw skew · 14d · 10C − ATM ·z252"),
+    ("skew_raw_30d_25p_25c", "raw skew · 30d · 25P − 25C"),
+    ("skew_raw_60d_10p_10c_z_63", "raw skew · 60d · 10P − 10C ·z63"),
+    ("skew_rel_30d_25p_atm", "relative skew · 30d · 25P / ATM − 1"),
+    ("skew_rel_21d_10p_10c", "relative skew · 21d · 10P / 10C − 1"),
+    ("skew_rel_30d_25p_25c_z_63", "relative skew · 30d · 25P / 25C − 1 ·z63"),
+    ("skew_30d_25p_atm", "skew slope · 30d · 25P→ATM"),
+    ("skew_30d_atm_25c_z_63", "skew slope · 30d · ATM→25C ·z63"),
     ("rr_30d_25", "rr_30d_25"),
     ("iv_30d_atm", "iv_30d_atm"),
 ]
+
+PAIRS = [["xFam", "xBase"], ["yFam", "yBase"], ["pickFam", "pickBase"],
+         ["filtFam", "filtBase"], ["railFam", "railBase"], ["serFam", "serBase"],
+         ["tsFamX", "tsBaseX"], ["tsFamY", "tsBaseY"]]
 
 UNITS = [
     ("skew_raw_30d_25p_atm", "vol_pts"),
@@ -263,7 +281,7 @@ def main() -> int:
         hp, pp = os.path.join(d, "h.js"), os.path.join(d, "p.json")
         Path(hp).write_text(HARNESS, encoding="utf-8")
         Path(pp).write_text(json.dumps({"byCol": by, "families": families,
-                                        "labels": LABELS, "units": UNITS,
+                                        "labels": LABELS, "units": UNITS, "pairs": PAIRS,
                                         "nSkew": sum(1 for m in by.values() if m["family"]
                                                      in ("skew_raw", "skew_rel", "skew"))}),
                             encoding="utf-8")

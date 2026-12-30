@@ -238,10 +238,19 @@ const EQ_FMT = {
 };
 
 /* Raw and relative skew sit beside the strike-normalised slope as three
- * families of one idea, so the pickers group them first and name them for
- * people; every other family keeps its catalog name. */
-const EQ_FAMILY_LABELS = { skew_raw: 'Raw Skew', skew_rel: 'Relative Skew', skew: 'Skew Slope' };
-const EQ_FAMILY_FIRST = ['skew_raw', 'skew_rel', 'skew'];
+ * families of one idea. Their pickers name them in words, lower case like
+ * every other family's name; the identifiers are untouched. */
+const EQ_FAMILY_LABELS = { skew_raw: 'raw skew', skew_rel: 'relative skew', skew: 'skew slope' };
+const EQ_SKEW_FAMILIES = ['skew_raw', 'skew_rel', 'skew'];
+
+/* Every family / metric picker pair on the page: [family var, metric var].
+ * The METRIC is the selection; the family is derived from it (syncFamilies),
+ * so a default, a preset or a retarget can never leave the two disagreeing. */
+const EQ_PICKER_PAIRS = [
+  ['xFam', 'xBase'], ['yFam', 'yBase'], ['pickFam', 'pickBase'],
+  ['filtFam', 'filtBase'], ['railFam', 'railBase'], ['serFam', 'serBase'],
+  ['tsFamX', 'tsBaseX'], ['tsFamY', 'tsBaseY'],
+];
 
 /* How a family is SHOWN, where that differs from how it is STORED. The catalog
  * says what the pipeline wrote -- raw skew is a vol_decimal (0.0378), relative
@@ -259,9 +268,11 @@ function eqDispUnits(m) {
 
 const EQ_NODE_LABELS = { '10p': '10P', '25p': '25P', atm: 'ATM', '25c': '25C', '10c': '10C' };
 
-/* "30d · 25P − ATM", "30d · 25P / ATM − 1", "30d · 25P→ATM slope", with
- * " ·z63" on a z form. Built from the catalog's family / tenor / wing, never
- * by parsing the column name. Anything else is its column name, as before. */
+/* "raw skew · 30d · 25P − ATM", "relative skew · 30d · 25P / ATM − 1",
+ * "skew slope · 30d · 25P→ATM", with " ·z63" on a z form. The family leads so
+ * an axis, legend or card says which of the three methodologies it is. Built
+ * from the catalog's family / tenor / wing, never by parsing the column name.
+ * Anything else is its column name, as before. */
 function eqMetricLabel(m) {
   if (!m) return '';
   const parts = (m.wing || '').split('_');
@@ -271,9 +282,9 @@ function eqMetricLabel(m) {
   }
   const body = m.family === 'skew_raw' ? `${a} − ${b}`
              : m.family === 'skew_rel' ? `${a} / ${b} − 1`
-             : `${a}→${b} slope`;
+             : `${a}→${b}`;
   const z = (m.form && m.form !== 'base') ? ' ·' + m.form.replace('_', '') : '';
-  return `${m.tenor}d · ${body}${z}`;
+  return `${EQ_FAMILY_LABELS[m.family]} · ${m.tenor}d · ${body}${z}`;
 }
 
 /* A threshold typed in display units, to the stored unit the server compares
@@ -984,6 +995,12 @@ document.addEventListener('alpine:init', () => {
       await this.loadCatalog();
       if (this.catError) return;
       this.pruneTickerDefaults();
+      this.syncFamilies();
+      // Any later change of a metric (preset, tenor retarget, a card click)
+      // brings its family with it.
+      if (this.$watch) {
+        for (const [, base] of EQ_PICKER_PAIRS) this.$watch(base, () => this.syncFamilies());
+      }
       this.checkPresets();
       await this.loadStructures();
       await this.loadCalendar();
@@ -1279,11 +1296,23 @@ document.addEventListener('alpine:init', () => {
     dispUnits(m) { return eqDispUnits(m); },
     metricLabel(col) { const m = this.byCol[col]; return m ? eqMetricLabel(m) : col; },
     famLabel(f) { return EQ_FAMILY_LABELS[f] || f; },
-    /* The family pickers' ORDER only. `families` itself stays as the server
-     * sorted it, so nothing that falls back to families[0] moves. */
+    /* The family pickers, alphabetical by what they SHOW. `families` itself
+     * stays as the server sorted it, so nothing that falls back to
+     * families[0] moves. */
     familyOptions() {
-      const first = EQ_FAMILY_FIRST.filter(f => this.families.includes(f));
-      return first.concat(this.families.filter(f => !first.includes(f)));
+      return this.families.slice().sort((a, b) =>
+        this.famLabel(a).localeCompare(this.famLabel(b)));
+    },
+
+    /* Each picker's family follows its metric. The defaults were written as
+     * two literals per pair and drifted (the history picker opened on family
+     * `skew` with metric iv_30d_atm), and a preset or a retarget sets the
+     * metric alone in places. The metric is what is queried, so it wins. */
+    syncFamilies() {
+      for (const [fam, base] of EQ_PICKER_PAIRS) {
+        const m = this.byCol[this[base]];
+        if (m && this[fam] !== m.family) this[fam] = m.family;
+      }
     },
     describe(col) { const m = this.byCol[col]; return m ? m.description : col; },
 
@@ -2119,6 +2148,12 @@ document.addEventListener('alpine:init', () => {
       if (selIdx >= 0 && !ranked.includes(selIdx)) ranked.push(selIdx);
 
       const self = this;
+      let tipN = 1;
+      // The last section needs no spacer after it.
+      const lastTip = item => {
+        const dp = (item.chart.tooltip && item.chart.tooltip.getActiveElements()) || [];
+        return dp.length ? dp[dp.length - 1].index : -1;
+      };
       EQ_CHARTS.scatter = new Chart(el, {
         type: 'scatter',
         data: {
@@ -2163,10 +2198,23 @@ document.addEventListener('alpine:init', () => {
               backgroundColor: '#3a3a3a', borderColor: '#555', borderWidth: 1,
               titleFont: { size: 11 }, bodyFont: { size: 11 },
               callbacks: {
+                // One dot: its ticker is the title, as it always was. A
+                // cluster: the title counts them and EACH section gets its
+                // own ticker heading, or every block below the first is
+                // anonymous. Chart.js builds the title before the body on
+                // every update, so the count is current when labels run.
                 title: items => {
+                  tipN = items.length;
+                  if (tipN > 1) return `${tipN} tickers`;
                   const p = EQ_PTS.scatter[items[0].dataIndex];
                   return p ? p.ticker : '';
                 },
+                beforeLabel: item => {
+                  if (tipN < 2) return '';
+                  const p = EQ_PTS.scatter[item.dataIndex];
+                  return p ? `── ${p.ticker} ──` : '';
+                },
+                afterLabel: item => (tipN > 1 && item.dataIndex !== lastTip(item)) ? ' ' : '',
                 label: item => {
                   const p = EQ_PTS.scatter[item.dataIndex];
                   if (!p) return '';
@@ -2178,7 +2226,7 @@ document.addEventListener('alpine:init', () => {
                     // two axis metrics — those get their own line below.
                     `chain extrap ≤30d: ${p.extrap_rate != null ? (p.extrap_rate * 100).toFixed(1) + '%' : '—'}`,
                   ];
-                  if (useColor) rows.push(`${self.colorCol()}: ${self.fmt(p.color, self.colorUnits())}`);
+                  if (useColor) rows.push(`${self.metricLabel(self.colorCol())}: ${self.fmt(p.color, self.colorUnits())}`);
                   if (p.x_extrap) rows.push(`⚠ x rests on a fabricated node (${self.depends(self.xCol())})`);
                   if (p.y_extrap) rows.push(`⚠ y rests on a fabricated node (${self.depends(self.yCol())})`);
                   return rows;
@@ -2707,7 +2755,7 @@ document.addEventListener('alpine:init', () => {
     unusualCards() { return this.unusual ? this.unusual.cards : []; },
 
     unusualFamilies() {
-      if (this.unusualFam === '__skew') return EQ_FAMILY_FIRST.join(',');
+      if (this.unusualFam === '__skew') return EQ_SKEW_FAMILIES.join(',');
       return this.unusualFam || '';
     },
 

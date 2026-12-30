@@ -1609,12 +1609,28 @@ user's browser review; **D** skew curves.
   and converted at `commitFilter` (`eqToStored`); the wire, presets and saved
   structures keep STORED values, so nothing saved changes meaning. Every other
   family is still typed as stored — changing that is the user's decision.
-- Labels (`eqMetricLabel`): `30d · 25P − ATM`, `30d · 25P / ATM − 1`,
-  `30d · 25P→ATM slope`, ` ·z63` on z; other families show their column name.
-  Family pickers list Raw Skew, Relative Skew, Skew Slope first
-  (`familyOptions()`; `families` itself is untouched).
+- Labels (`eqMetricLabel`) lead with the family, lower case like every other
+  family name: `raw skew · 30d · 25P − ATM`, `relative skew · 30d · 25P / ATM
+  − 1`, `skew slope · 30d · 25P→ATM`, ` ·z63` on z; other families show their
+  column name. Family pickers are alphabetical by what they show
+  (`familyOptions()`; `families` itself is untouched — fallbacks read [0]).
+- **Pickers: the METRIC is the selection, the family follows it**
+  (`syncFamilies`, `EQ_PICKER_PAIRS`, run after the catalog and on a `$watch`
+  of every metric var). The defaults had drifted (history opened on family
+  `skew` with `iv_30d_atm`). Every picker `<option>` also binds `:selected`:
+  a `<select x-model>` whose options arrive by `x-for` (or whose `x-if`
+  renders later) otherwise shows its FIRST option while the model holds
+  another value.
+- The scatter tooltip over a cluster titles "N tickers" and heads each
+  section `── TICKER ──`; one dot keeps its ticker as the title.
+- **Known, not fixed** (older than this work): the universe scatter
+  (`renderGlobalScatter`) destroys before `$nextTick` and creates inside it, so
+  two renders in one tick throw "Canvas is already in use" (eq-gscat).
+  `check_eq_pickers_ui` allow-lists exactly that message and prints it.
 - Gates: `equity_iv_dryrun` (`check_skew_families`), `check_tenor_retarget`
-  (virtual + new families), `check_eq_skew_display` (node, shipped JS).
+  (virtual + new families), `check_eq_skew_display` (node, shipped JS),
+  `check_eq_pickers_ui` (Edge: every picker pair on load, late render,
+  preset, tenor, in code, by hand; the cluster tooltip).
 
 ## The topbar nav: six categories (2026-09-24)
 
