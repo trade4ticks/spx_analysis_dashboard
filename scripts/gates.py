@@ -177,6 +177,10 @@ GATES = [
        note='"?" help notes: shared style, not clipped, cover no chart'),
     _s("check_eq_layout_ui.py", can_skip=True,
        note="Equity IV rows: resize, persist, reset; grid and header readability"),
+    _s("check_scatter_presets.py",
+       note="cross-section presets in structures: shape, defaults, empty, copies"),
+    _s("check_eq_scatter_presets_ui.py", can_skip=True,
+       note="cross-section presets clicked: add, apply, delete, structures, reload"),
     # The grid's z is the pipeline's estimator, computed in Python so it can
     # be held to the pipeline's own functions (lifted from the Open_Interest
     # checkout; that part SKIPs without it) with no database.
@@ -392,6 +396,8 @@ COVERS = {
     "check_eq_pickers_ui":       [(r"equity IV pickers UI: (\d+) assertions", 125)],  # 169 (2026-12-30)
     "check_help_notes_ui":       [(r"help notes UI: (\d+) assertions", 200)],      # 279 (2026-12-30)
     "check_eq_layout_ui":        [(r"equity IV layout UI: (\d+) assertions", 75)],  # 101, wide + narrow (2026-12-30)
+    "check_scatter_presets":     [(r"scatter preset checks: (\d+)", 20)],          # 26 (2026-12-30)
+    "check_eq_scatter_presets_ui": [(r"cross-section presets UI: (\d+) assertions", 28)],  # 37 (2026-12-30)
     "check_grid_z":              [(r"grid z checks: (\d+)", 700)],                  # 937 (2026-12-30)
     "check_grid_z_parity":       [(r"parity selftest: (\d+) assertions", 15)],    # 20
     "check_curve_band":          [(r"curve band checks: (\d+)", 350)],             # 479 (2026-12-30)

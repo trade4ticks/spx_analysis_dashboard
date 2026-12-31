@@ -165,39 +165,15 @@ const EQ_TERM_PAIRS = [
 
 const EQ_SPOT_LABEL = '__eq_spot_reference__';
 
-/* Preset axis pairs — the questions asked most often. Clicking through two
- * family dropdowns and two metric dropdowns every time is friction, so these
- * sit above the manual pickers. Columns verified against the catalog.
- *
- * The last one is permanently available: it answers, at a glance, whether the
- * tickers at the edge of the scatter are opportunities or artifacts. */
-/* Preset axis pairs. The column names here are LITERALS, which makes them the
- * one place on the page a rename lands with no catalog lookup to catch it —
- * vrp_1m and rv_1m sat here after RV_WINDOWS became tenor-derived, and
- * applyPreset's "column not found, leave the axis alone" turned that into two
- * buttons that changed x and silently kept the previous y.
- *
- * Three things now stand between that and a repeat: applyPreset resolves
- * through the alias map, a failed resolve SAYS so instead of retaining, and
- * scripts/check_tenor_retarget.py asserts every name here against the real
- * catalog. */
-const EQ_PRESETS = [
-  { label: 'skew z × 5d return',     why: 'is skew rich because spot fell?',
-    x: { b: 'skew_30d_25p_atm', z: true },  y: { b: 'log_ret_7d', z: false } },
-  { label: 'skew z × term ratio',    why: 'rich skew in contango vs backwardation',
-    x: { b: 'skew_30d_25p_atm', z: true },  y: { b: 'term_ratio_30d_90d', z: false } },
-  { label: 'skew z × VRP',           why: 'rich wings with a vol premium, or without',
-    x: { b: 'skew_30d_25p_atm', z: true },  y: { b: 'vrp_30d', z: false } },
-  { label: 'IV z × RV z',            why: 'implied stretched relative to what is realising',
-    x: { b: 'iv_30d_atm', z: true },        y: { b: 'rv_30d', z: true } },
-  { label: 'skew z × spot-vol β',    why: 'which rich-skew names double-hit on a down move',
-    x: { b: 'skew_30d_25p_atm', z: true },  y: { b: 'spotvol_beta_30d_1m', z: false } },
-  { label: 'zc width z × skew z',    why: 'do vol-space and trade-native readings agree',
-    x: { b: 'zc_width_sigma_30d', z: true }, y: { b: 'skew_30d_25p_atm', z: true } },
-  { label: 'skew z × extrapolation', why: 'are the outliers real, or just thin chains?',
-    permanent: true,
-    x: { b: 'skew_30d_25p_atm', z: true },  y: { b: 'extrap_rate_short', z: false } },
-];
+/* Cross-section presets: named X / Y axis pairs (and optionally a colour)
+ * above the manual pickers. They are no longer literals here: each STRUCTURE
+ * carries its own collection (`scatter_presets`, saved with the structure),
+ * and the neutral page and any structure saved without one get the server's
+ * defaults (app/equity_presets.py DEFAULT_SCATTER_PRESETS, sent with
+ * /structures). Column names are still literals inside a preset, which is why
+ * applyPreset resolves through the alias map, says so when a column is gone,
+ * and checkPresets reports every unresolvable one at load. */
+const EQ_PRESET_LABEL_MAX = 40;
 
 const EQ_FILTER_OPS = [
   { op: 'gt',       label: '>',            hint: 'greater than' },
@@ -380,6 +356,9 @@ const eqZeroLines = {
     ctx.restore();
   },
 };
+
+/** A deep copy of plain JSON data (presets are edited in place). */
+function eqClone(v) { return v == null ? v : JSON.parse(JSON.stringify(v)); }
 
 /* ── Resizable rows ────────────────────────────────────────────────────────
  *
@@ -1212,8 +1191,15 @@ document.addEventListener('alpine:init', () => {
     candleDropped: {},
 
     // ── scatter ──────────────────────────────────────────────────────────
-    presets: EQ_PRESETS,
+    // The working structure's cross-section presets (see EQ_PRESET_LABEL_MAX).
+    presets: [],
+    defaultPresets: [],
     presetNote: '',
+    presetDraft: null,         // the name being typed while adding one, else null
+    presetError: '',
+    presetsDirty: false,       // changed since the structure was applied / saved
+    presetsSeeded: false,      // the neutral page's defaults placed once
+    presetLabelMax: EQ_PRESET_LABEL_MAX,
 
     /* Structure presets: a named bundle that reconfigures the page for one
      * trade — tenor, rails, scanner columns and filters, scatter axes.
@@ -1231,7 +1217,7 @@ document.addEventListener('alpine:init', () => {
     structureNote: '',
     structureName: '',
     structureSaving: false,
-    activePreset: EQ_PRESETS[0].label,
+    activePreset: '',
     xFam: 'skew', xBase: 'skew_30d_25p_atm', xZ: true,
     yFam: 'realized_vol', yBase: 'log_ret_7d', yZ: false,
     colorBase: '',
@@ -1291,8 +1277,8 @@ document.addEventListener('alpine:init', () => {
       if (this.$watch) {
         for (const [, base] of EQ_PICKER_PAIRS) this.$watch(base, () => this.syncFamilies());
       }
-      this.checkPresets();
       await this.loadStructures();
+      this.checkPresets();
       await this.loadCalendar();
       await this.reloadAll();
     },
@@ -1365,6 +1351,14 @@ document.addEventListener('alpine:init', () => {
         const j = await eqGetJson('/api/equity-iv/structures');
         if (j.error) { this.structureNote = j.error; return; }
         this.structures = j.structures || [];
+        this.defaultPresets = j.default_scatter_presets || [];
+        // The neutral page's collection, once: a later re-list (after a Save)
+        // must not overwrite the working collection.
+        if (!this.presetsSeeded && !this.activeStructure) {
+          this.presets = eqClone(this.defaultPresets);
+          this.markActivePreset();
+        }
+        this.presetsSeeded = true;
         // Anything a preset names that the catalog does not have is reported
         // rather than dropped: a structure quietly one rail short is a
         // structure that looks like it worked.
@@ -1414,6 +1408,10 @@ document.addEventListener('alpine:init', () => {
       // it does on a cold load.
       this.railMetrics = [];
       this.railDefaults = null;
+      this.presets = eqClone(this.defaultPresets);
+      this.presetsDirty = false;
+      this.presetDraft = null;
+      this.activePreset = '';
       this.reloadAll();
     },
 
@@ -1447,8 +1445,15 @@ document.addEventListener('alpine:init', () => {
       };
       ax(s.scatter_x, 'x');
       ax(s.scatter_y, 'y');
+      // The structure's OWN collection, copied: editing it on the page must
+      // not reach back into the listed structure (or a copy made from it).
+      this.presets = eqClone(s.scatter_presets == null ? this.defaultPresets : s.scatter_presets);
+      this.presetsDirty = false;
+      this.presetDraft = null;
+      this.presetError = '';
       this.activePreset = '';
       this.presetNote = '';
+      this.checkPresets();
 
       this.reloadAll();
     },
@@ -1464,6 +1469,8 @@ document.addEventListener('alpine:init', () => {
           ? { b: this.scanSort, w: 'val', dir: this.scanDir } : null,
         scatter_x: { b: this.xBase, z: this.xZ },
         scatter_y: { b: this.yBase, z: this.yZ },
+        // Always sent, empty included: an empty collection is a choice.
+        scatter_presets: eqClone(this.presets),
       };
     },
 
@@ -1484,6 +1491,7 @@ document.addEventListener('alpine:init', () => {
           return;
         }
         this.structureNote = '';
+        this.presetsDirty = false;
         await this.loadStructures();
         const hit = this.structures.find(s => s.name === name);
         if (hit) this.activeStructure = hit.key;
@@ -1767,6 +1775,17 @@ document.addEventListener('alpine:init', () => {
       };
       setAxis('x', p.x);
       setAxis('y', p.y);
+      // Colour only when the preset recorded one ('' = none). The defaults
+      // record none, so applying one leaves the colour as it was -- as the
+      // hardcoded buttons always did.
+      if (p.color !== undefined) {
+        if (!p.color) this.colorBase = '';
+        else {
+          const col = this.retarget(this.aliasIfMissing(p.color), this.pageTenor);
+          if (this.byCol[col]) this.colorBase = col;
+          else missed.push(`colour: ${p.color}`);
+        }
+      }
       if (missed.length) {
         this.presetNote = `"${p.label}" could not set ${missed.join(' and ')} — `
           + `no such column in the catalog, so that axis still shows what it did `
@@ -1787,7 +1806,9 @@ document.addEventListener('alpine:init', () => {
     checkPresets() {
       const bad = [];
       for (const p of this.presets) {
-        for (const [which, spec] of [['x', p.x], ['y', p.y]]) {
+        const specs = [['x', p.x], ['y', p.y]];
+        if (p.color) specs.push(['colour', { b: p.color }]);
+        for (const [which, spec] of specs) {
           const col = this.aliasIfMissing(spec.b);
           if (!this.byCol[col]) bad.push(`${p.label} (${which}: ${spec.b})`);
         }
@@ -2401,7 +2422,75 @@ document.addEventListener('alpine:init', () => {
 
     csSubtitle() {
       const p = this.presets.find(p => p.label === this.activePreset);
-      return p ? p.why : `${this.xCol()} × ${this.yCol()}`;
+      if (p && p.why) return p.why;
+      return `${this.metricLabel(this.xCol())} × ${this.metricLabel(this.yCol())}`;
+    },
+
+    /** A preset's hover text: its question, or what it sets. */
+    presetTitle(p) {
+      const ax = a => `${this.metricLabel(this.aliasIfMissing(a.b))}${a.z ? ' (z)' : ''}`;
+      const bits = [`x: ${ax(p.x)}`, `y: ${ax(p.y)}`];
+      if (p.color !== undefined) bits.push(`colour: ${p.color ? this.metricLabel(p.color) : 'none'}`);
+      return (p.why ? p.why + '\n' : '') + bits.join('\n');
+    },
+
+    /** Light the preset matching the axes on screen (the default pair, on load). */
+    markActivePreset() {
+      // A column matches as written or as retargeted to the page tenor: the
+      // page's default axes are not retargeted on load.
+      const same = (spec, base, z) => {
+        const col = this.aliasIfMissing(spec.b);
+        return (col === base || this.retarget(col, this.pageTenor) === base) && !!spec.z === !!z;
+      };
+      const hit = this.presets.find(p => same(p.x, this.xBase, this.xZ) && same(p.y, this.yBase, this.yZ));
+      this.activePreset = hit ? hit.label : '';
+    },
+
+    startAddPreset() {
+      this.presetDraft = '';
+      this.presetError = '';
+      this.$nextTick(() => {
+        const el = document.getElementById('eq-preset-name');
+        if (el) el.focus();
+      });
+    },
+
+    cancelAddPreset() {
+      this.presetDraft = null;
+      this.presetError = '';
+    },
+
+    /* Add: the cross-section as it stands -- both axes with their value / z
+     * form, and the colour (none included) -- under a new name, at the end.
+     * It changes the WORKING structure; the structure's Save keeps it. */
+    commitAddPreset() {
+      const label = String(this.presetDraft || '').trim();
+      if (!label) { this.presetError = 'Give the preset a name.'; return; }
+      if (label.length > EQ_PRESET_LABEL_MAX) {
+        this.presetError = `At most ${EQ_PRESET_LABEL_MAX} characters.`; return;
+      }
+      if (this.presets.some(p => p.label.toLowerCase() === label.toLowerCase())) {
+        this.presetError = `There is already a preset called "${label}".`; return;
+      }
+      this.presets.push({
+        label,
+        x: { b: this.xBase, z: !!this.xZ },
+        y: { b: this.yBase, z: !!this.yZ },
+        color: this.colorBase || '',
+      });
+      this.activePreset = label;
+      this.presetsDirty = true;
+      this.presetDraft = null;
+      this.presetError = '';
+    },
+
+    /* Delete. Never applies the preset and never touches the scatter. */
+    deletePreset(i) {
+      const p = this.presets[i];
+      if (!p) return;
+      this.presets.splice(i, 1);
+      if (this.activePreset === p.label) this.activePreset = '';
+      this.presetsDirty = true;
     },
 
     /* Why the scatter is empty, when it is. A pair plots only where BOTH

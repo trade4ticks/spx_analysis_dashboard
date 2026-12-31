@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.equity_presets import (  # noqa: E402
-    COLUMN_ALIASES, PAIR_FAMILIES, PAIR_FOR_TENOR, retarget as py_retarget,
+    DEFAULT_SCATTER_PRESETS, COLUMN_ALIASES, PAIR_FAMILIES, PAIR_FOR_TENOR, retarget as py_retarget,
 )
 from app.metrics_config import BASE_COLUMNS, Z_COLUMNS  # noqa: E402
 
@@ -192,6 +192,9 @@ const out = payload.cases.map(c => {
 // Preset axis columns are LITERALS -- the one place on this page a column
 // name appears with no catalog lookup behind it, and so the one place a
 // rename lands silently. Resolved exactly as applyPreset does, alias first.
+// The defaults now live server-side (app/equity_presets.py) and reach the
+// page with /structures; the harness hands them over the same way.
+comp.presets = payload.defaultPresets;
 const presets = (comp.presets || []).map(p => {
   const one = (spec) => {
     try {
@@ -293,6 +296,7 @@ def main() -> int:
             "aliases": COLUMN_ALIASES,
             "pairFamilies": sorted(PAIR_FAMILIES),
             "pairForTenor": {str(k): list(v) for k, v in PAIR_FOR_TENOR.items()},
+            "defaultPresets": DEFAULT_SCATTER_PRESETS,
         }, open(pp, "w", encoding="utf-8"))
         r = subprocess.run(["node", hp, str(JS), pp],
                            capture_output=True, text=True, timeout=120)
@@ -443,6 +447,9 @@ def main() -> int:
             print(f"    javascript {got}")
             print(f"    python     {py}")
 
+    if len(data.get("presets", [])) != len(DEFAULT_SCATTER_PRESETS) or not DEFAULT_SCATTER_PRESETS:
+        bad += 1
+        print("\n  the default cross-section presets were not all checked")
     print(f"\ncatalog columns: {len(by_col)}")
     print(f"presets checked: {len(data.get('presets', []))}")
     print(f"retarget cases : {len(CASES)} (JS + Python parity), failed: {bad}")

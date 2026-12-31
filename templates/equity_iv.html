@@ -233,6 +233,13 @@
        the edge of the scatter are opportunities or artifacts, so it is
        always visible rather than one of a rotating set. */
     .eq-preset.pin { border-style:dashed; }
+    /* Delete: present but quiet until the preset is hovered. */
+    .eq-preset-x { margin-left:6px; opacity:.4; font-weight:700; }
+    .eq-preset:hover .eq-preset-x { opacity:.8; }
+    .eq-preset-x:hover { opacity:1 !important; color:#e84393; }
+    .eq-preset-add { border-style:dashed; }
+    .eq-preset-new { display:inline-flex; align-items:center; gap:5px; }
+    .eq-preset-new .eq-num { width:170px; font-size:12px; }
 
     .eq-axisrow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:7px 10px; }
 
@@ -758,11 +765,36 @@
           <span class="eq-section-sub" x-show="cs" x-text="cs ? cs.n_tickers + ' tickers' : ''"></span>
         </div>
 
+        <!-- The working structure's presets. A click applies one (both axes,
+             their val/z forms, and the colour when it recorded one); the ×
+             deletes it without applying it; "+ Add preset" saves the scatter
+             as it stands under a new name. They belong to the structure and
+             are kept by its Save. -->
         <div class="eq-presets">
-          <template x-for="p in presets" :key="p.label">
-            <div class="eq-preset" :class="{on: activePreset === p.label, pin: p.permanent}"
-                 :title="p.why" @click="applyPreset(p)" x-text="p.label"></div>
+          <template x-for="(p, i) in presets" :key="'pr-' + p.label">
+            <div class="eq-preset" :class="{on: activePreset === p.label}"
+                 :title="presetTitle(p)" @click="applyPreset(p)">
+              <span x-text="p.label"></span><span class="eq-preset-x"
+                    title="Delete this preset (does not apply it)"
+                    @click.stop="deletePreset(i)">×</span>
+            </div>
           </template>
+          <template x-if="presetDraft === null">
+            <div class="eq-preset eq-preset-add" @click="startAddPreset()"
+                 title="Save the cross-section as it stands -- X, Y, their val / z, and the colour -- as a new preset">+ Add preset</div>
+          </template>
+          <template x-if="presetDraft !== null">
+            <span class="eq-preset-new">
+              <input id="eq-preset-name" class="eq-num" type="text" x-model="presetDraft"
+                     :maxlength="presetLabelMax" placeholder="preset name"
+                     @keydown.enter.prevent="commitAddPreset()" @keydown.escape.stop="cancelAddPreset()">
+              <button class="btn primary" @click="commitAddPreset()">Add</button>
+              <button class="btn" @click="cancelAddPreset()">Cancel</button>
+            </span>
+          </template>
+          <span class="eq-section-sub eq-warn" x-show="presetError" x-cloak x-text="presetError"></span>
+          <span class="eq-section-sub" x-show="presetsDirty" x-cloak
+                title="Preset changes belong to the current structure: save the structure to keep them.">unsaved — save the structure to keep</span>
         </div>
         <!-- A preset that cannot resolve one of its columns used to leave that
              axis untouched and say nothing, so the button looked like it had

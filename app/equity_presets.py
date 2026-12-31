@@ -195,6 +195,102 @@ BUILTIN_STRUCTURES = [
 ]
 
 
+# ── Cross-section presets: the scatter's quick-access buttons ───────────────
+#
+# A structure carries its own collection (`scatter_presets`): each is a named
+# X / Y axis pair, each axis a metric and its value / z form, and optionally
+# the colour metric. The user adds and deletes them on the page; they are
+# saved with the structure through the ordinary structure Save, never on
+# their own.
+#
+# These seven were the page's hardcoded buttons. They are the collection a
+# structure gets when it has NONE -- every structure saved before collections
+# existed, the built-ins, and the neutral page -- and from there they are as
+# editable as any other. A structure saved with an EMPTY list keeps it empty:
+# "none" and "never set" are different things, and only the second is
+# defaulted. They carry no `color` key, so applying one leaves the colour
+# alone, as the buttons always did; a preset the user adds records the colour
+# (possibly none) it was added with.
+#
+# Column names are literals at 30d; the page retargets them to its tenor when
+# one is clicked, and check_tenor_retarget asserts each against the catalog.
+DEFAULT_SCATTER_PRESETS = [
+    {"label": "skew z × 5d return", "why": "is skew rich because spot fell?",
+     "x": {"b": "skew_30d_25p_atm", "z": True}, "y": {"b": "log_ret_7d", "z": False}},
+    {"label": "skew z × term ratio", "why": "rich skew in contango vs backwardation",
+     "x": {"b": "skew_30d_25p_atm", "z": True}, "y": {"b": "term_ratio_30d_90d", "z": False}},
+    {"label": "skew z × VRP", "why": "rich wings with a vol premium, or without",
+     "x": {"b": "skew_30d_25p_atm", "z": True}, "y": {"b": "vrp_30d", "z": False}},
+    {"label": "IV z × RV z", "why": "implied stretched relative to what is realising",
+     "x": {"b": "iv_30d_atm", "z": True}, "y": {"b": "rv_30d", "z": True}},
+    {"label": "skew z × spot-vol β", "why": "which rich-skew names double-hit on a down move",
+     "x": {"b": "skew_30d_25p_atm", "z": True}, "y": {"b": "spotvol_beta_30d_1m", "z": False}},
+    {"label": "zc width z × skew z", "why": "do vol-space and trade-native readings agree",
+     "x": {"b": "zc_width_sigma_30d", "z": True}, "y": {"b": "skew_30d_25p_atm", "z": True}},
+    {"label": "skew z × extrapolation", "why": "are the outliers real, or just thin chains?",
+     "x": {"b": "skew_30d_25p_atm", "z": True}, "y": {"b": "extrap_rate_short", "z": False}},
+]
+
+SCATTER_PRESET_MAX = 60          # a backstop on a request, not a design limit
+SCATTER_LABEL_MAX = 40
+
+
+def clean_scatter_presets(raw) -> list | None:
+    """A request's preset collection, validated into shape, or ValueError.
+
+    None stays None ("not sent": the structure keeps no collection and reads
+    the defaults); a list -- empty included -- is kept exactly, in order.
+    Labels are trimmed, non-blank, at most SCATTER_LABEL_MAX characters and
+    unique ignoring case. Column names are checked for SHAPE only: the
+    catalog owns which metrics exist, and the page reports one that does not.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError("scatter_presets must be a list")
+    if len(raw) > SCATTER_PRESET_MAX:
+        raise ValueError(f"at most {SCATTER_PRESET_MAX} cross-section presets")
+    col_ok = re.compile(r"^[A-Za-z0-9_.]{1,80}$")
+
+    def axis(v, where):
+        if not isinstance(v, dict) or not isinstance(v.get("b"), str) or not col_ok.match(v["b"]):
+            raise ValueError(f"{where} needs a metric column")
+        return {"b": v["b"], "z": bool(v.get("z"))}
+
+    out, seen = [], set()
+    for i, p in enumerate(raw):
+        if not isinstance(p, dict):
+            raise ValueError(f"preset {i + 1} is not an object")
+        label = str(p.get("label") or "").strip()
+        if not label:
+            raise ValueError(f"preset {i + 1} has a blank name")
+        if len(label) > SCATTER_LABEL_MAX:
+            raise ValueError(f"preset name {label!r} is longer than {SCATTER_LABEL_MAX} characters")
+        if label.lower() in seen:
+            raise ValueError(f"two presets are named {label!r}")
+        seen.add(label.lower())
+        item = {"label": label, "x": axis(p.get("x"), f"{label!r} x"),
+                "y": axis(p.get("y"), f"{label!r} y")}
+        if "color" in p:
+            c = p.get("color")
+            if c in (None, ""):
+                item["color"] = ""
+            elif isinstance(c, str) and col_ok.match(c):
+                item["color"] = c
+            else:
+                raise ValueError(f"{label!r} colour is not a metric column")
+        if isinstance(p.get("why"), str) and p["why"].strip():
+            item["why"] = p["why"].strip()[:200]
+        out.append(item)
+    return out
+
+
+def default_scatter_presets() -> list:
+    """A fresh copy of the defaults: a caller may hand it out to be edited."""
+    import copy
+    return copy.deepcopy(DEFAULT_SCATTER_PRESETS)
+
+
 def _spec_cols(preset: dict):
     """Every column name a preset names, with where it sits."""
     for i, r in enumerate(preset.get("rails") or []):
@@ -243,4 +339,12 @@ def resolve_preset(by_col: dict, preset: dict, tenor: int | None = None) -> dict
             out[where] = dict(spec, b=col)
 
     out["unresolved"] = unresolved
+    # A structure with NO collection reads the defaults; an empty one stays
+    # empty. The collection is passed through, not retargeted -- the page
+    # retargets a preset to ITS tenor when it is clicked.
+    if out.get("scatter_presets") is None:
+        out["scatter_presets"] = default_scatter_presets()
+        out["scatter_presets_default"] = True
+    else:
+        out["scatter_presets"] = [dict(p) for p in out["scatter_presets"]]
     return out

@@ -1750,6 +1750,34 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
   reload restoring sizes, Reset). Planted: no save, no reset, no shared
   default, small grid text — each fails it.
 
+## Equity IV: cross-section presets belong to structures (2026-12-30)
+
+The scatter's quick-access buttons are a STRUCTURE's `scatter_presets`
+(JSONB payload of `equity_structure_presets`, through the ordinary structure
+Save — no separate storage, nothing in localStorage): each `{label, x:{b,z},
+y:{b,z}, color?, why?}`. `color` absent = leave the colour alone (the seven
+defaults); `''` = none; a user-added preset always records it.
+- **The seven former hardcoded buttons are `DEFAULT_SCATTER_PRESETS`** in
+  `app/equity_presets.py` (moved out of the page JS), sent with `/structures`
+  as `default_scatter_presets`. A structure with NO collection (built-ins, rows
+  saved before this, a request without the field) lists the defaults,
+  flagged `scatter_presets_default`; **an EMPTY list stays empty** — "none" and
+  "never set" are different. `clean_scatter_presets` validates (trimmed,
+  non-blank, ≤ 40 chars, unique ignoring case; shape-only columns); a bad
+  collection is a 400 and writes nothing. The collection is passed through
+  `resolve_preset`, not retargeted: the page retargets a preset to its tenor
+  when clicked (`applyPreset`, alias first, as before).
+- Page: `presets` is the WORKING structure's collection, deep-copied in on
+  `applyStructure` (so a copy or an edit never reaches the listed structure),
+  the defaults on the neutral page. "+ Add preset" opens a name box and
+  appends the scatter as it stands; × deletes without applying; changes show
+  "unsaved" until the structure is saved. Applying a preset touches only the
+  scatter's axes, forms and colour.
+- Gates: `check_scatter_presets` (real handlers, in-memory table),
+  `check_eq_scatter_presets_ui` (Edge, clicked; a reload; planted no-copy,
+  not-saved, delete-applies and empty-means-default each fail one of them);
+  `check_tenor_retarget` checks the seven defaults against the catalog.
+
 ## "?" help notes: one style, in the flow (2026-12-30)
 
 Every expandable help body opened by a "?" button — Equity IV (19 panels,

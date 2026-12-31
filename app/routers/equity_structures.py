@@ -36,7 +36,7 @@ from pydantic import BaseModel
 from app.db import get_oi_pool
 from app.equity_presets import (
     BUILTIN_STRUCTURES, COLUMN_ALIASES, PAIR_FAMILIES, PAIR_FOR_TENOR,
-    resolve_preset,
+    clean_scatter_presets, default_scatter_presets, resolve_preset,
 )
 from app.routers.equity_iv import _catalog
 
@@ -73,6 +73,9 @@ class StructureIn(BaseModel):
     scanner_sort: dict | None = None
     scatter_x: dict | None = None
     scatter_y: dict | None = None
+    # The cross-section's preset buttons. None = not sent (an older client):
+    # the structure keeps no collection and reads the defaults. [] = none.
+    scatter_presets: list | None = None
     note: str | None = None
 
 
@@ -133,6 +136,9 @@ async def list_structures(
 
     return {
         "structures": out,
+        # The neutral page's collection (no structure selected), and what a
+        # structure saved before collections existed reads.
+        "default_scatter_presets": default_scatter_presets(),
         # The client's retarget() needs the same two tables this module used.
         # Shipped from here so there is ONE definition of each -- the algorithm
         # is written per runtime, the data is not.
@@ -162,12 +168,19 @@ async def save_structure(body: StructureIn, pool=Depends(get_oi_pool)):
             400, f"{name!r} is a built-in preset. Built-ins cannot be replaced — "
                  f"duplicate it under another name instead.")
 
+    try:
+        presets = clean_scatter_presets(body.scatter_presets)
+    except ValueError as exc:
+        raise HTTPException(400, f"Cross-section presets: {exc}")
+
     payload = {
         "rails": body.rails, "scanner_columns": body.scanner_columns,
         "scanner_filters": body.scanner_filters,
         "scanner_sort": body.scanner_sort,
         "scatter_x": body.scatter_x, "scatter_y": body.scatter_y,
     }
+    if presets is not None:
+        payload["scatter_presets"] = presets
 
     await _ensure_tables(pool)
     async with pool.acquire() as conn:

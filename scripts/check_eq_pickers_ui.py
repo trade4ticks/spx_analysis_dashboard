@@ -46,7 +46,8 @@ def payloads() -> dict:
     import app.routers.equity_iv as eiv
     from app.metrics_config import BASE_COLUMNS, Z_COLUMNS
     from app.equity_presets import (BUILTIN_STRUCTURES, COLUMN_ALIASES,
-                                    PAIR_FAMILIES, PAIR_FOR_TENOR, resolve_preset)
+                                    PAIR_FAMILIES, PAIR_FOR_TENOR, resolve_preset,
+                                    default_scatter_presets)
     by = {}
     for c in list(BASE_COLUMNS) + list(Z_COLUMNS):
         by[c.name] = {"column_name": c.name, "family": c.family, "tenor": c.tenor,
@@ -60,7 +61,8 @@ def payloads() -> dict:
     structures = {"structures": [resolve_preset(by, dict(p, builtin=True))
                                  for p in BUILTIN_STRUCTURES],
                   "aliases": COLUMN_ALIASES, "pair_families": sorted(PAIR_FAMILIES),
-                  "pair_for_tenor": {str(k): list(v) for k, v in PAIR_FOR_TENOR.items()}}
+                  "pair_for_tenor": {str(k): list(v) for k, v in PAIR_FOR_TENOR.items()},
+                  "default_scatter_presets": default_scatter_presets()}
     return {"catalog": json.loads(json.dumps(catalog, default=str)),
             "structures": json.loads(json.dumps(structures, default=str))}
 
