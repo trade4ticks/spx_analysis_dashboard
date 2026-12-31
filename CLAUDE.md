@@ -1690,6 +1690,47 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
   measure), `check_curve_band` (the handler's REAL SQL on DuckDB vs numpy
   percentiles; also the grid's spine SQL and z on a real engine).
 
+## Equity IV: resizable rows, readable grid and headers (2026-12-30)
+
+- **Rows** `universe` (scatter | universe panels), `history` (rails |
+  History), `bands` (Tent / Skew curve / Term), `surface` (Sticky | grid),
+  `path` (Path | Spot–vol) carry `.eq-rz` + `data-rz` + `x-init="rzInit($el)"`.
+  `eqRzInit` (equity_iv.js) adds a height handle under the row and one width
+  handle between each pair of panels (absolute children of the grid, so they
+  take no cell). A drag sets **`--rz-h`** (the panels' MINIMUM height) and
+  **`--rz-cols`** (grid columns as normalised fr weights) on the ROW; the
+  existing grid/flex layout and Chart.js's resize observer do the rest. The
+  media queries set columns outright, so a stacked layout ignores the weights
+  and the width handles hide. Minimums: 240px a row, 260px a panel (wider for
+  the universe and history rows, `EQ_RZ_MIN_W`).
+- **Shared default height** `--eq-row-h: 407px` for the History row and the
+  three below it (the History row's own height before this, measured in
+  Edge); the universe row keeps `--eq-row1-h: 509px`. Visuals in rows are
+  `flex:1 1 0` so a row can shrink below the visual's natural size; History's
+  sub-panes keep 130px; the surface grid scrolls inside its panel.
+- **Saved** in localStorage `eqiv.layout.v1` (`{row: {h, cols}}`), only by a
+  drag — never by a structure, a help note or full screen. *Reset layout*
+  (page controls) removes it and the row variables.
+- **A help note in a resized row**: `holdNeighbours` now also freezes the
+  panel's OWN visual (`flex: 0 0 <h>px`) while its note is open, so the
+  panel lengthens instead of the chart shrinking; `releaseNeighbours` undoes
+  both.
+- **Surface grid**: 13px cells and headers (headers weight 500), rows ≥ 24px,
+  right-aligned tabular numerals, header row and tenor column sticky, scroll
+  inside the panel.
+- **Headers**: `.eq-section-sub`, `.eq-lbl` in panels, the "?" and full-screen
+  icons `#B5B5B5` 12px; inactive `.seg-btn` / `.p-seg` in panels `#C5C5C5`
+  12px; active stays theme blue; disabled stays dim. Titles unchanged.
+- **`check_orphaned_handlers` reads any line indented exactly four spaces and
+  starting `name(` as a method definition** — keep module-level code's
+  statements off that shape (assign or `return` the call), or it reports a
+  false orphan.
+- Gate: `check_eq_layout_ui` (Edge, real pointer events on the handles;
+  defaults, header and grid styles, height/width drags with minimums, charts
+  resizing, a help note and full screen in a resized row, a structure, a real
+  reload restoring sizes, Reset). Planted: no save, no reset, no shared
+  default, small grid text — each fails it.
+
 ## "?" help notes: one style, in the flow (2026-12-30)
 
 Every expandable help body opened by a "?" button — Equity IV (19 panels,

@@ -98,8 +98,8 @@
     .eq-help, .eq-fs {
       flex:0 0 auto; cursor:pointer; user-select:none;
       background:transparent; border:1px solid var(--border); border-radius:3px;
-      color:var(--dim); font-size:10px; line-height:1;
-      padding:2px 5px; font-family:inherit;
+      color:#B5B5B5; font-size:12px; line-height:1;
+      padding:3px 6px; font-family:inherit;
     }
     .eq-help:hover, .eq-fs:hover { color:var(--text); border-color:var(--dim); }
     .eq-help.on { color:var(--accent); border-color:var(--accent); }
@@ -134,7 +134,17 @@
       background:var(--raised); border-top-left-radius:6px; border-top-right-radius:6px;
     }
     .eq-section-title { font-size:12px; font-weight:700; letter-spacing:.3px; color:var(--text); }
-    .eq-section-sub   { font-size:10px; color:var(--dim); }
+    .eq-section-sub   { font-size:12px; color:#B5B5B5; }
+    /* Header readability: labels, taglines and icons #B5B5B5, inactive but
+       available buttons #C5C5C5, at 12px. The active button keeps theme.css's
+       blue; a genuinely unavailable option keeps its own dimmer style (an
+       inline opacity, or :disabled). Headers already wrap (flex-wrap). */
+    .eq-section .eq-lbl { font-size:12px; color:#B5B5B5; }
+    .eq-section-hdr .seg-btn { font-size:12px; }
+    .eq-section-hdr .seg-btn:not(.on):not(:hover) { color:#C5C5C5; }
+    .eq-section .p-seg span { font-size:12px; }
+    .eq-section .p-seg span:not(.on):not(:hover) { color:#C5C5C5; }
+    .eq-section .seg-btn[disabled], .eq-section .seg-btn.disabled { color:var(--dim) !important; }
 
     /* Row 1: scatter ~60% / distribution ~40%. minmax(0,·) so a wide chart
        cannot push the grid past the viewport — panels must not assume a
@@ -142,7 +152,8 @@
     /* Even halves. The scatter had 60% for 121 points, which is more room
        than a cloud that size needs; the six panels beside it needed width
        more than it did. */
-    .eq-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+    .eq-row { display:grid;
+              grid-template-columns:var(--rz-cols, minmax(0,1fr) minmax(0,1fr));
               gap:12px; margin-bottom:12px; }
     /* The row's gap to the Scanner belongs to the ROW, not to the section
        inside it. .eq-section carries margin-bottom:12px for the stacked case,
@@ -160,7 +171,7 @@
     .eq-canvas-wrap { position:relative; padding:8px 10px 4px; }
     /* Down ~20% from 420. At half width the cloud is denser, so the height
        that made it legible at 60% is no longer what sets the panel. */
-    .eq-canvas-scatter { height:336px; }
+    .eq-canvas-scatter { height:336px; }   /* the natural size; in the row it flexes */
 
     /* Six panels in the half of the row beside the cross-section scatter.
        THREE across and two down, against the scatter's height.
@@ -193,7 +204,7 @@
        normal size, so everything in them shrinks. */
     .eq-quad .eq-section-hdr { padding:4px 7px; gap:5px; }
     .eq-quad .eq-section-title { font-size:11px; }
-    .eq-quad .eq-section-sub { font-size:9px; }
+    .eq-quad .eq-section-sub { font-size:12px; }
     /* The rows no longer grow to fit an opened note, so the note scrolls
        inside its panel instead of being clipped by it. */
     .eq-canvas-hist    { height:260px; }
@@ -304,8 +315,8 @@
        stop — which left ragged dead background between them. The section then
        becomes a flex column and its canvas takes the slack, so the shorter
        visuals gain the space rather than the row just growing padding. */
-    .eq-row3 { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; margin-bottom:12px; }
-    .eq-row2 { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; margin-bottom:12px; }
+    .eq-row3 { display:grid; grid-template-columns:var(--rz-cols, repeat(3, minmax(0,1fr))); gap:12px; margin-bottom:12px; }
+    .eq-row2 { display:grid; grid-template-columns:var(--rz-cols, repeat(2, minmax(0,1fr))); gap:12px; margin-bottom:12px; }
     .eq-row3 > .eq-section, .eq-row2 > .eq-section,
     .eq-row53 > .eq-section, .eq-row > .eq-section {
       display:flex; flex-direction:column; min-height:0;
@@ -314,10 +325,45 @@
        their natural height. min-height keeps Chart.js from collapsing it. */
     .eq-row3 > .eq-section > .eq-band-canvas,
     .eq-row2 > .eq-section > .eq-band-canvas,
-    .eq-row53 > .eq-section > .eq-ts-wrap,
+    .eq-row53 > .eq-section > .eq-ts-main,
     .eq-row > .eq-section > .eq-canvas-wrap {
-      flex:1 1 auto; min-height:220px;
+      flex:1 1 0; min-height:180px;
     }
+    /* History's extra panes keep their own height; the main pane takes the slack. */
+    .eq-row53 > .eq-section > .eq-ts-sub { flex:0 0 130px; }
+    /* The surface grid scrolls inside its panel rather than setting the row's
+       height or shrinking its text. */
+    .eq-row2 > .eq-section > .eq-gridwrap { flex:1 1 0; min-height:150px; overflow:auto; }
+
+    /* ── Resizable rows (rzInit / rzReset in equity_iv.js) ──────────────
+       One shared default height for the History row and the three rows below
+       it, taken from the History row's own height before this change (407px
+       measured in the browser). Row 1 keeps its own, 509px, for the same
+       reason. A drag sets --rz-h / --rz-cols on the ROW; the sections read
+       it as a MINIMUM, so an opened "?" note still lengthens its panel and
+       the user's saved size is untouched. The media queries below set
+       grid-template-columns outright, so a stacked layout ignores the
+       column weights (and the column handles hide). */
+    :root { --eq-row-h: 407px; --eq-row1-h: 509px; }
+    .eq-rz { position:relative; }
+    .eq-rz > .eq-section { min-height:var(--rz-h, var(--eq-row-h)); }
+    .eq-row.eq-rz > .eq-section { min-height:var(--rz-h, var(--eq-row1-h)); }
+    .eq-rz-col, .eq-rz-row {
+      position:absolute; z-index:6; touch-action:none; user-select:none;
+    }
+    .eq-rz-col { top:0; width:12px; cursor:col-resize; }
+    .eq-rz-row { left:0; right:0; height:12px; cursor:row-resize; }
+    .eq-rz-col::after, .eq-rz-row::after {
+      content:''; position:absolute; border-radius:1px;
+      background:rgba(255,255,255,.07); transition:background .12s;
+    }
+    .eq-rz-col::after { left:5px; top:30%; bottom:30%; width:2px; }
+    .eq-rz-row::after { top:5px; height:2px; left:40%; right:40%; }
+    .eq-rz-col:hover::after, .eq-rz-row:hover::after,
+    .eq-rz-col.drag::after, .eq-rz-row.drag::after { background:var(--accent); }
+    .eq-rz-col:hover::after, .eq-rz-col.drag::after { top:8px; bottom:8px; }
+    .eq-rz-row:hover::after, .eq-rz-row.drag::after { left:10%; right:10%; }
+    body.eq-rz-dragging { cursor:inherit; user-select:none; }
     /* The notes sit at the bottom of whatever height the row settles on, so a
        short panel's note does not float in the middle of its own dead space. */
     .eq-row3 > .eq-section > .eq-note,
@@ -332,16 +378,25 @@
     /* Surface grid. A table rather than a canvas: the cells carry text and
        tooltips, it reflows without a redraw, and the extrapolation mark is
        the same .eq-fab used everywhere else on the page. */
-    .eq-gridwrap { overflow-x:auto; padding:6px 10px 4px; }
-    .eq-grid { border-collapse:separate; border-spacing:1px; font-size:9.5px; width:100%; }
+    /* 13px data and headers at every size: when 19 columns do not fit, the
+       grid scrolls inside its panel (headers and tenors stay pinned) rather
+       than the numbers shrinking. Right-aligned tabular numerals so signs,
+       points and decimals line up down a column. */
+    .eq-gridwrap { overflow:auto; padding:6px 10px 4px; }
+    .eq-grid { border-collapse:separate; border-spacing:1px; font-size:13px; width:100%; }
     .eq-grid th {
-      color:var(--dim); font-weight:700; font-size:9px; padding:2px 3px;
-      text-align:center; white-space:nowrap; background:transparent;
+      color:#B5B5B5; font-weight:500; font-size:13px; padding:3px 6px;
+      text-align:right; white-space:nowrap; background:var(--surface);
+      font-variant-numeric:tabular-nums;
     }
-    .eq-grid-corner { color:var(--muted) !important; text-align:left !important; }
-    .eq-grid-row { color:var(--muted) !important; text-align:right !important; padding-right:5px !important; }
+    .eq-grid thead th { position:sticky; top:0; z-index:2; }
+    .eq-grid-corner { text-align:left !important; left:0; z-index:3 !important; }
+    .eq-grid-row { text-align:right !important; padding-right:8px !important;
+                   position:sticky; left:0; z-index:1; }
+    .eq-grid tbody tr { height:24px; }
     .eq-grid td {
-      text-align:center; padding:2px 3px; min-width:34px; border-radius:2px;
+      text-align:right; padding:2px 6px; min-width:48px; height:24px; border-radius:2px;
+      font-size:13px; white-space:nowrap;
       font-variant-numeric:tabular-nums; color:var(--text); cursor:default;
     }
     /* The grid's fabricated mark is a ring, not the asterisk used in the
@@ -459,7 +514,7 @@
     .eq-card-pct { color:var(--dim); font-variant-numeric:tabular-nums; }
 
     /* ── Row 5: rails (~35%) + time series (~65%) ───────────────────── */
-    .eq-row53 { display:grid; grid-template-columns:minmax(0,35fr) minmax(0,65fr); gap:12px; }
+    .eq-row53 { display:grid; grid-template-columns:var(--rz-cols, minmax(0,35fr) minmax(0,65fr)); gap:12px; }
     @media (max-width:1250px) { .eq-row53 { grid-template-columns:minmax(0,1fr); } }
 
     .eq-rails { padding:6px 10px 4px; }
@@ -621,6 +676,8 @@
       </div>
 
       <div class="eq-spacer"></div>
+      <button class="btn" @click="rzReset()"
+              title="Put every panel row back to its default height and widths. Layout is saved in this browser only, apart from structures.">Reset layout</button>
       <button class="btn" @click="reloadAll()">↺ Refresh</button>
     </div>
 
@@ -666,7 +723,7 @@
          style="padding:0 2px 10px" x-text="structureNote"></div>
 
     <!-- ── Row 1: cross-sectional scatter + universe distribution ─────── -->
-    <div class="eq-row">
+    <div class="eq-row eq-rz" data-rz="universe" x-init="rzInit($el)">
 
       <!-- Scatter -->
       <div class="eq-section" x-data="{ fs:false, note:false }"
@@ -1307,7 +1364,7 @@
 
     <!-- ── Row 5: rails + time series ─────────────────────────────────── -->
     <template x-if="selectedTicker">
-      <div class="eq-row53">
+      <div class="eq-row53 eq-rz" data-rz="history" x-init="rzInit($el)">
 
         <!-- Rails -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
@@ -1520,7 +1577,7 @@
 
     <!-- ── Row 6: three "today vs history" band panels ────────────────── -->
     <template x-if="selectedTicker">
-      <div class="eq-row3">
+      <div class="eq-row3 eq-rz" data-rz="bands" x-init="rzInit($el)">
 
         <!-- Tent -->
         <div class="eq-section" x-data="{ fs:false, note:false }"
@@ -1675,7 +1732,7 @@
 
     <!-- ── Row 7: sticky-strike decomposition + surface grid ──────────── -->
     <template x-if="selectedTicker">
-      <div class="eq-row2">
+      <div class="eq-row2 eq-rz" data-rz="surface" x-init="rzInit($el)">
 
         <div class="eq-section" x-data="{ fs:false, note:false }"
            :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"
@@ -1771,7 +1828,7 @@
 
     <!-- ── Row 8: time-scatter + spot-vol scatter ─────────────────────── -->
     <template x-if="selectedTicker">
-      <div class="eq-row2">
+      <div class="eq-row2 eq-rz" data-rz="path" x-init="rzInit($el)">
 
         <div class="eq-section" x-data="{ fs:false, note:false }"
            :class="{fs: fs, 'note-open': note}" x-effect="note || releaseNeighbours($el)"

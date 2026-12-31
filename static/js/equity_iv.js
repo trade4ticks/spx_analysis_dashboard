@@ -381,6 +381,167 @@ const eqZeroLines = {
   },
 };
 
+/* ── Resizable rows ────────────────────────────────────────────────────────
+ *
+ * Five panel rows (data-rz on the row: universe, history, bands, surface,
+ * path) get a handle under the row (height) and one between each pair of
+ * panels (widths). A drag sets CSS variables ON THE ROW -- --rz-h, which the
+ * panels read as their MINIMUM height, and --rz-cols, the grid columns -- so
+ * the existing grid and flex layout does the rest and Chart.js's own resize
+ * observer redraws the charts. Nothing is rearranged.
+ *
+ * Saved per row in localStorage under EQ_RZ_KEY, apart from structures (a
+ * structure is about a trade; this is about a screen). Only a drag writes it:
+ * an opened "?" note lengthens its panel through the minimum and never
+ * touches the stored height. */
+const EQ_RZ_KEY = 'eqiv.layout.v1';
+const EQ_RZ_MIN_H = 240;             // px, a row's panels
+const EQ_RZ_MIN_W = { universe: [360, 420], history: [280, 420] };   // px per column
+const EQ_RZ_MIN_W_DEFAULT = 260;
+
+function eqRzLoad() {
+  try { return JSON.parse(localStorage.getItem(EQ_RZ_KEY) || '{}') || {}; }
+  catch (e) { return {}; }
+}
+
+function eqRzSave(id, patch) {
+  const all = eqRzLoad();
+  all[id] = Object.assign({}, all[id] || {}, patch);
+  try { localStorage.setItem(EQ_RZ_KEY, JSON.stringify(all)); } catch (e) { /* private mode */ }
+}
+
+/* The panels a row lays out: its direct children that are grid items. */
+function eqRzCells(row) {
+  return [...row.children].filter(el =>
+    !el.classList.contains('eq-rz-col') && !el.classList.contains('eq-rz-row'));
+}
+
+/* Columns the grid is actually drawing (a media query may have stacked it). */
+function eqRzColCount(row) {
+  const t = getComputedStyle(row).gridTemplateColumns;
+  return t && t !== 'none' ? t.trim().split(/\s+/).length : 1;
+}
+
+function eqRzApply(row, saved) {
+  if (saved && saved.h) row.style.setProperty('--rz-h', saved.h + 'px');
+  else row.style.removeProperty('--rz-h');
+  if (saved && saved.cols && saved.cols.length) {
+    row.style.setProperty('--rz-cols',
+      saved.cols.map(w => `minmax(0,${(+w).toFixed(4)}fr)`).join(' '));
+  } else {
+    row.style.removeProperty('--rz-cols');
+  }
+}
+
+/* Put the handles where the row's edges are now. Called on every resize of
+ * the row (an opened note, a window resize, a drag). */
+function eqRzPlace(row) {
+  const cells = eqRzCells(row).filter(c => c.getBoundingClientRect().height > 0);
+  const r = row.getBoundingClientRect();
+  const cols = row.__rzCols || [];
+  const stacked = eqRzColCount(row) !== cells.length;
+  cols.forEach((h, i) => {
+    const a = cells[i], b = cells[i + 1];
+    if (stacked || !a || !b) { h.style.display = 'none'; return; }
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    h.style.display = '';
+    h.style.left = ((ra.right + rb.left) / 2 - r.left - 6) + 'px';
+    h.style.top = (Math.min(ra.top, rb.top) - r.top) + 'px';
+    h.style.height = Math.max(ra.height, rb.height) + 'px';
+  });
+  if (row.__rzRow) {
+    const bottom = Math.max(0, ...cells.map(c => c.getBoundingClientRect().bottom));
+    row.__rzRow.style.top = (bottom - r.top) + 'px';
+  }
+}
+
+function eqRzDrag(handle, row, onMove, onDone) {
+  handle.addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    try { handle.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic */ }
+    handle.classList.add('drag');
+    document.body.classList.add('eq-rz-dragging');
+    const x0 = ev.clientX, y0 = ev.clientY;
+    const start = onMove(null);
+    const move = e => { onMove({ dx: e.clientX - x0, dy: e.clientY - y0, start }); eqRzPlace(row); };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      handle.classList.remove('drag');
+      document.body.classList.remove('eq-rz-dragging');
+      onDone();
+      eqRzPlace(row);
+      window.dispatchEvent(new Event('resize'));
+    };
+    // On the window: the pointer leaves a 12px handle at once, and a drag
+    // must not depend on pointer capture having been granted.
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  });
+}
+
+/* The handle between panel i and panel i + 1 of a row: dragging it trades
+ * width between those two, each stopping at its minimum, the others still. */
+function eqRzColHandle(row, i) {
+  const id = row.dataset.rz;
+  const mins = EQ_RZ_MIN_W[id] || [];
+  const ch = document.createElement('div');
+  ch.className = 'eq-rz-col';
+  ch.title = 'Drag to change these panels\' widths';
+  row.appendChild(ch);
+  eqRzDrag(ch, row, m => {
+    const cells = eqRzCells(row);
+    if (!m) return cells.map(c => c.getBoundingClientRect().width);
+    const w = m.start.slice();
+    const lo = mins[i] || EQ_RZ_MIN_W_DEFAULT, hi = mins[i + 1] || EQ_RZ_MIN_W_DEFAULT;
+    const pair = w[i] + w[i + 1];
+    const a = Math.min(Math.max(w[i] + m.dx, lo), pair - hi);
+    w[i] = a; w[i + 1] = pair - a;
+    // Weights, normalised to the column count, so they survive any width.
+    const tot = w.reduce((x, y) => x + y, 0);
+    row.__rzWeights = w.map(x => x * w.length / tot);
+    const h = parseFloat(row.style.getPropertyValue('--rz-h')) || null;
+    return eqRzApply(row, { h, cols: row.__rzWeights });
+  }, () => row.__rzWeights && eqRzSave(id, { cols: row.__rzWeights }));
+  return ch;
+}
+
+function eqRzInit(row) {
+  if (!row || row.__rzInit) return;
+  row.__rzInit = true;
+  const id = row.dataset.rz;
+  eqRzApply(row, eqRzLoad()[id]);
+
+  // Height: one handle in the gap under the row's panels.
+  const rh = document.createElement('div');
+  rh.className = 'eq-rz-row';
+  rh.title = 'Drag to change this row\'s height';
+  row.appendChild(rh);
+  row.__rzRow = rh;
+  eqRzDrag(rh, row, m => {
+    if (!m) {
+      const cells = eqRzCells(row);
+      return Math.max(...cells.map(c => c.getBoundingClientRect().height));
+    }
+    row.style.setProperty('--rz-h', Math.max(EQ_RZ_MIN_H, Math.round(m.start + m.dy)) + 'px');
+  }, () => eqRzSave(id, { h: parseFloat(row.style.getPropertyValue('--rz-h')) || null }));
+
+  // Widths: one handle between each pair of adjacent panels.
+  const n = eqRzCells(row).length;
+  row.__rzCols = [];
+  for (let i = 0; i < n - 1; i++) row.__rzCols.push(eqRzColHandle(row, i));
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => eqRzPlace(row));
+    const watched = [row, ...eqRzCells(row)];
+    watched.forEach(el => ro.observe(el));
+  }
+  requestAnimationFrame(() => eqRzPlace(row));
+}
+
 /* The zero line for a skew curve. eqZeroLines draws only when zero is strictly
  * inside the range; a skew axis starts at zero when every value is one sign,
  * and the reference must still be there, so this draws at zero inclusive. */
@@ -1338,16 +1499,36 @@ document.addEventListener('alpine:init', () => {
       if (!box) return;
       for (const el of box.children) {
         if (el === sec || el.dataset.noteHold || el.classList.contains('note-open')) continue;
+        if (el.classList.contains('eq-rz-col') || el.classList.contains('eq-rz-row')) continue;
         const h = el.getBoundingClientRect().height;
         if (!h) continue;
         el.style.alignSelf = 'start';
         el.style.minHeight = h + 'px';
         el.dataset.noteHold = '1';
       }
+      // ...and this panel's own visual keeps its size: in a row taller than
+      // the panel's content (a dragged row), the note would otherwise take its
+      // space out of the chart instead of lengthening the panel.
+      for (const el of sec.children) {
+        if (el.classList.contains('eq-note') || el.dataset.noteHold) continue;
+        if (getComputedStyle(el).flexGrow === '0') continue;
+        const h = el.getBoundingClientRect().height;
+        if (!h) continue;
+        el.style.flex = `0 0 ${h}px`;
+        el.dataset.noteHold = '1';
+      }
     },
 
     releaseNeighbours(sec) {
-      const box = sec && sec.parentElement;
+      if (!sec) return;
+      if (!sec.classList.contains('note-open')) {
+        for (const el of sec.children) {
+          if (!el.dataset.noteHold) continue;
+          el.style.flex = '';
+          delete el.dataset.noteHold;
+        }
+      }
+      const box = sec.parentElement;
       if (!box || [...box.children].some(el => el.classList.contains('note-open'))) return;
       for (const el of box.children) {
         if (!el.dataset.noteHold) continue;
@@ -1355,6 +1536,20 @@ document.addEventListener('alpine:init', () => {
         el.style.minHeight = '';
         delete el.dataset.noteHold;
       }
+    },
+
+    /** A panel row's resize handles and saved size (see eqRzInit). */
+    rzInit(el) { eqRzInit(el); },
+
+    /** Every row back to its default size, and the saved layout forgotten. */
+    rzReset() {
+      try { localStorage.removeItem(EQ_RZ_KEY); } catch (e) { /* private mode */ }
+      document.querySelectorAll('.eq-rz').forEach(row => {
+        row.__rzWeights = null;
+        eqRzApply(row, null);
+        eqRzPlace(row);
+      });
+      this.relayout();
     },
 
     unitsOf(col) { return eqDispUnits(this.byCol[col]); },
