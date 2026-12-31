@@ -189,6 +189,9 @@ DRIVER = r"""
       eq(`${key} ${measure}: y axis names the measure`, ch.options.scales.y.title.text, ytitle);
       eq(`${key} ${measure}: zero reference line`, (ch.config.plugins || []).some(p => p.id === 'eqCurveZero'), zero);
       eq(`${key} ${measure}: zero on the axis`, !zero || (ch.scales.y.min <= 0 && ch.scales.y.max >= 0), true);
+      eq(`${key} ${measure}: chart text 12 / 13 / 13`, [ch.options.scales.y.ticks.font.size,
+         ch.options.scales.y.title.font.size, ch.options.plugins.tooltip.bodyFont.size,
+         ch.options.plugins.legend.labels.font.size], [12, 13, 13, 12]);
     };
     await curve('setCbMeasure', 'raw', 'cb-skew', 'raw', 'raw skew · node iv − forward atm iv, vol pts', true);
     await curve('setCbMeasure', 'rel', 'cb-skew', 'rel', 'relative skew · node iv / forward atm iv − 1, %', true);

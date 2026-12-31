@@ -391,7 +391,7 @@ COVERS = {
     "check_eq_skew_display":     [(r"skew display assertions: (\d+)", 850)],       # 1,140 (2026-12-30)
     "check_eq_pickers_ui":       [(r"equity IV pickers UI: (\d+) assertions", 125)],  # 169 (2026-12-30)
     "check_help_notes_ui":       [(r"help notes UI: (\d+) assertions", 200)],      # 279 (2026-12-30)
-    "check_eq_layout_ui":        [(r"equity IV layout UI: (\d+) assertions", 45)],  # 59 (2026-12-30)
+    "check_eq_layout_ui":        [(r"equity IV layout UI: (\d+) assertions", 75)],  # 101, wide + narrow (2026-12-30)
     "check_grid_z":              [(r"grid z checks: (\d+)", 700)],                  # 937 (2026-12-30)
     "check_grid_z_parity":       [(r"parity selftest: (\d+) assertions", 15)],    # 20
     "check_curve_band":          [(r"curve band checks: (\d+)", 350)],             # 479 (2026-12-30)

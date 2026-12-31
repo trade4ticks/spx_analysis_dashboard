@@ -48,7 +48,7 @@
       border-radius:6px; padding:8px 12px; margin-bottom:12px;
       box-shadow:0 4px 12px rgba(0,0,0,.45);
     }
-    .eq-lbl { font-size:10px; color:var(--dim); text-transform:uppercase; letter-spacing:.4px; white-space:nowrap; }
+    .eq-lbl { font-size:12px; color:#B5B5B5; text-transform:uppercase; letter-spacing:.4px; white-space:nowrap; }
 
     /* The structure bar. Not sticky — the page control strip above it is, and
        two stacked sticky bars eat the top third of a laptop screen. */
@@ -153,7 +153,7 @@
        than a cloud that size needs; the six panels beside it needed width
        more than it did. */
     .eq-row { display:grid;
-              grid-template-columns:var(--rz-cols, minmax(0,1fr) minmax(0,1fr));
+              grid-template-columns:var(--rz-cols, minmax(0,2fr) minmax(0,1fr));
               gap:12px; margin-bottom:12px; }
     /* The row's gap to the Scanner belongs to the ROW, not to the section
        inside it. .eq-section carries margin-bottom:12px for the stacked case,
@@ -187,9 +187,12 @@
        pixel height, so the panels divide whatever the scatter column turns
        out to be instead of being tuned to it and drifting when the controls
        above the scatter reflow. */
-    .eq-quad { display:grid; grid-template-columns:repeat(3, minmax(0,1fr));
+    /* Two across, three down (2026-12-30): at 1600px each panel keeps the
+       size it had three-across in a half-width column (~250 x 250), and the
+       row's extra height and width go to the cross-section. Reading order is
+       the DOM order, left to right then down, as before. */
+    .eq-quad { display:grid; grid-template-columns:repeat(2, minmax(0,1fr));
                grid-auto-rows:minmax(min-content,1fr); gap:8px; min-height:100%; }
-    @media (max-width:1500px) { .eq-quad { grid-template-columns:repeat(2, minmax(0,1fr)); } }
     @media (max-width:1100px) {
       .eq-quad { grid-template-columns:minmax(0,1fr);
                  grid-auto-rows:auto; height:auto; }
@@ -221,7 +224,7 @@
     .eq-presets { display:flex; gap:5px; flex-wrap:wrap; padding:7px 10px 0; }
     .eq-preset {
       background:var(--surface); border:1px solid var(--border); border-radius:10px;
-      padding:3px 9px; font-size:10px; color:var(--muted); cursor:pointer;
+      padding:3px 10px; font-size:12px; color:#C5C5C5; cursor:pointer;
       white-space:nowrap; user-select:none; transition:all .1s;
     }
     .eq-preset:hover { border-color:var(--dim); color:var(--text); }
@@ -234,14 +237,23 @@
     .eq-axisrow { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:7px 10px; }
 
     /* Colour-by legend: a diverging ramp, so it needs a strip, not swatches. */
-    .eq-ramp { display:flex; align-items:center; gap:6px; font-size:10px; color:var(--dim); }
+    .eq-ramp { display:flex; align-items:center; gap:6px; font-size:12px; color:#B5B5B5; flex-wrap:wrap; }
     .eq-ramp-bar {
       width:120px; height:8px; border-radius:2px; border:1px solid var(--border);
       background:linear-gradient(90deg,#e84393 0%, #8a8a8a 50%, #3498db 100%);
     }
     /* The bar with the grey point's value centred under it. */
     .eq-ramp-mid { display:flex; flex-direction:column; align-items:center; gap:1px; line-height:1; }
-    .eq-ramp-mid span { font-size:9px; }
+    .eq-ramp-mid span { font-size:12px; }
+
+    /* The cross-section's statistic boxes (theme.css .panel-stats), readable:
+       12px labels, 13px values; the semantic value colours (.a .y .t …) stay. */
+    .eq-section .panel-stats .ps-lbl { font-size:12px; color:#B5B5B5; }
+    .eq-section .panel-stats .ps-val { font-size:13px; color:#D5D5D5; }
+    .eq-section .panel-stats .ps-val.a { color:var(--accent); }
+    .eq-section .panel-stats .ps-val.y { color:var(--warning); }
+    .eq-section .panel-stats .ps-val.t { color:var(--teal); }
+    .eq-section .panel-stats { flex-wrap:wrap; }
 
     /* Scanner table. ~14 rows then internal scroll, so the table cannot push
        the rest of the page down. */
@@ -344,10 +356,15 @@
        the user's saved size is untouched. The media queries below set
        grid-template-columns outright, so a stacked layout ignores the
        column weights (and the column handles hide). */
-    :root { --eq-row-h: 407px; --eq-row1-h: 509px; }
+    :root { --eq-row-h: 407px; --eq-row1-h: 765px; --eq-row1-h-stacked: 509px; }
     .eq-rz { position:relative; }
     .eq-rz > .eq-section { min-height:var(--rz-h, var(--eq-row-h)); }
     .eq-row.eq-rz > .eq-section { min-height:var(--rz-h, var(--eq-row1-h)); }
+    /* Stacked (narrow), the scatter is a full-width panel of its own and the
+       765px it has beside the six panels would be a tall empty column. */
+    @media (max-width:1100px) {
+      .eq-row.eq-rz > .eq-section { min-height:var(--rz-h, var(--eq-row1-h-stacked)); }
+    }
     .eq-rz-col, .eq-rz-row {
       position:absolute; z-index:6; touch-action:none; user-select:none;
     }
@@ -466,18 +483,18 @@
     }
     .eq-thdr-tkr { font-size:17px; font-weight:700; color:var(--text); letter-spacing:.4px; }
     .eq-thdr-num { display:flex; align-items:baseline; gap:5px; }
-    .eq-thdr-lbl { font-size:9px; color:var(--dim); text-transform:uppercase; letter-spacing:.4px; }
-    .eq-thdr-val { font-size:13px; font-weight:600; color:var(--text); font-variant-numeric:tabular-nums; }
+    .eq-thdr-lbl { font-size:12px; color:#B5B5B5; text-transform:uppercase; letter-spacing:.4px; }
+    .eq-thdr-val { font-size:13px; font-weight:600; color:#D5D5D5; font-variant-numeric:tabular-nums; }
 
     /* State chips. Tone is DIRECTION, not rank: blue above, pink below,
        neutral when the direction is unknown or meaningless. */
     .eq-state {
       display:inline-flex; align-items:baseline; gap:5px;
       background:var(--surface); border:1px solid var(--border); border-radius:10px;
-      padding:2px 9px; font-size:10px; white-space:nowrap; cursor:default;
+      padding:2px 9px; font-size:13px; white-space:nowrap; cursor:default;
     }
-    .eq-state b { font-weight:600; font-variant-numeric:tabular-nums; color:var(--text); }
-    .eq-state span { color:var(--dim); text-transform:uppercase; letter-spacing:.3px; font-size:9px; }
+    .eq-state b { font-weight:600; font-variant-numeric:tabular-nums; color:#D5D5D5; }
+    .eq-state span { color:#B5B5B5; text-transform:uppercase; letter-spacing:.3px; font-size:12px; }
     .eq-state.up   { border-color:rgba(52,152,219,.55); }
     .eq-state.up b { color:#3498db; }
     .eq-state.down   { border-color:rgba(232,67,147,.55); }
@@ -525,12 +542,12 @@
     }
     .eq-rail:last-child { border-bottom:none; }
     .eq-rail-name {
-      font-size:10px; color:var(--muted); white-space:nowrap;
+      font-size:12px; color:#C5C5C5; white-space:nowrap;
       overflow:hidden; text-overflow:ellipsis; cursor:default;
     }
     /* The rail's own z window. Small, because it is a qualifier on the rail
        rather than a control anyone hunts for. */
-    .eq-rail-w { font-size:8px; margin-left:4px; }
+    .eq-rail-w { font-size:11px; margin-left:4px; }
     .eq-rail-w span { padding:0 3px; }
 
     .eq-rail-x { cursor:pointer; opacity:.35; padding-left:4px; font-weight:700; }
@@ -559,11 +576,11 @@
       margin-left:-1.5px;
     }
     .eq-rail-read {
-      font-size:10px; text-align:right; white-space:nowrap;
+      font-size:12px; text-align:right; white-space:nowrap;
       font-variant-numeric:tabular-nums; min-width:96px;
     }
     .eq-rail-read b { color:var(--text); font-weight:600; }
-    .eq-rail-read i { color:var(--dim); font-style:normal; }
+    .eq-rail-read i { color:#B5B5B5; font-style:normal; }
     .eq-rail-read.beyond b { color:var(--warning); }
 
     .eq-ts-wrap { position:relative; padding:6px 10px 4px; }
@@ -832,7 +849,7 @@
             <div class="ps-lbl">Axis node faked</div>
             <div class="ps-val y" x-text="scatterCounts().fabricated"></div></div>
           <div class="ps"><div class="ps-lbl">Size by</div>
-            <div class="ps-val t" style="font-size:10px">strikes/expiry</div></div>
+            <div class="ps-val t">strikes/expiry</div></div>
         </div>
 
         <div class="eq-note help-note" x-show="note" x-cloak>

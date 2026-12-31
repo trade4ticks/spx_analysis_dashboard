@@ -396,12 +396,27 @@ const eqZeroLines = {
  * touches the stored height. */
 const EQ_RZ_KEY = 'eqiv.layout.v1';
 const EQ_RZ_MIN_H = 240;             // px, a row's panels
-const EQ_RZ_MIN_W = { universe: [360, 420], history: [280, 420] };   // px per column
+/* Bumped when a row's DEFAULT layout changes in a way a saved size would
+ * hide. v2 (2026-12-30): the universe row went from a half / half 509px row to
+ * two thirds / one third at 765px, so a universe size saved before it is
+ * dropped once -- that row only; every other row's saved size is kept. */
+const EQ_RZ_VERSION = 2;
+const EQ_RZ_MIN_W = { universe: [420, 420], history: [280, 420] };   // px per column
 const EQ_RZ_MIN_W_DEFAULT = 260;
 
 function eqRzLoad() {
-  try { return JSON.parse(localStorage.getItem(EQ_RZ_KEY) || '{}') || {}; }
+  let all;
+  try { all = JSON.parse(localStorage.getItem(EQ_RZ_KEY) || '{}') || {}; }
   catch (e) { return {}; }
+  if ((all._v || 1) < EQ_RZ_VERSION) {
+    const stale = !!all.universe;
+    delete all.universe;
+    all._v = EQ_RZ_VERSION;
+    if (stale) {
+      try { localStorage.setItem(EQ_RZ_KEY, JSON.stringify(all)); } catch (e) { /* private mode */ }
+    }
+  }
+  return all;
 }
 
 function eqRzSave(id, patch) {
@@ -571,13 +586,13 @@ const eqDotLabels = {
     const pts = EQ_PTS.scatter;
     const { ctx } = chart;
     ctx.save();
-    ctx.font = "600 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.font = eqNoteFont(chart, 600);
     ctx.textAlign = 'center';
     for (const i of opts.indices || []) {
       const el = meta.data[i];
       if (!el || !pts[i]) continue;
       const sel = pts[i].ticker === opts.selected;
-      ctx.fillStyle = sel ? '#ecf0f1' : '#c8c8c8';
+      ctx.fillStyle = sel ? '#ecf0f1' : EQ_TXT_PRIMARY;
       ctx.fillText(pts[i].ticker, el.x, el.y - (el.options.radius || 5) - 4);
     }
     ctx.restore();
@@ -598,7 +613,7 @@ const eqMedianLine = {
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(px, scales.y.top); ctx.lineTo(px, scales.y.bottom); ctx.stroke();
     ctx.fillStyle = EQ_PINK;
-    ctx.font = "700 10px 'Segoe UI', system-ui, sans-serif";
+    ctx.font = eqNoteFont(chart, 700);
     ctx.textAlign = 'center';
     ctx.fillText('median ' + (opts.label || ''), px, scales.y.top - 3);
     ctx.restore();
@@ -674,10 +689,91 @@ const eqCandles = {
  * guard is also what lets scripts/check_alpine_refs.py construct this
  * component under its stub Chart, instead of skipping the page. */
 if (typeof Chart !== 'undefined' && Chart.defaults) {
-  Chart.defaults.color       = '#c8c8c8';
+  Chart.defaults.color       = '#C5C5C5';
   Chart.defaults.borderColor = 'rgba(255,255,255,0.07)';
   Chart.defaults.font.family = "'Segoe UI', system-ui, sans-serif";
-  Chart.defaults.font.size   = 11;
+  Chart.defaults.font.size   = 12;
+}
+
+/* ── Chart typography: one scale for every chart on the page ──────────────
+ *
+ * Every chart is built through eqChart(), which sets these sizes on the
+ * config before Chart.js sees it -- ticks, axis titles, legends, tooltips --
+ * and recolours only GREY text (primary labels #C5C5C5, secondary #B5B5B5),
+ * so a semantic pink or blue is never touched. The six universe panels beside
+ * the cross-section (anything inside .eq-quad) use the MINI scale. Text a
+ * plugin draws itself (labels on dots, the median, reference lines) takes its
+ * size from eqNoteFont(), so canvas annotations follow the same scale.
+ * Charts make room for larger text with spacing (Chart.js lays the axes out
+ * around it); nothing here shrinks text to fit. */
+const EQ_TYPE      = { tick: 12, title: 13, legend: 12, tooltip: 13, note: 12 };
+const EQ_TYPE_MINI = { tick: 11, title: 11, legend: 11, tooltip: 12, note: 11 };
+const EQ_TXT_PRIMARY   = '#C5C5C5';
+const EQ_TXT_SECONDARY = '#B5B5B5';
+
+function eqTypeFor(chartOrCanvas) {
+  const cv = chartOrCanvas && (chartOrCanvas.canvas || chartOrCanvas);
+  return (cv && cv.closest && cv.closest('.eq-quad')) ? EQ_TYPE_MINI : EQ_TYPE;
+}
+
+/** The canvas font for text a plugin draws itself, at the chart's scale. */
+function eqNoteFont(chart, weight) {
+  return `${weight || 600} ${eqTypeFor(chart).note}px 'Segoe UI', system-ui, sans-serif`;
+}
+
+/* Grey (or unset) -> ours; any colour with a hue -> left alone. A function
+ * (scriptable option) is left alone too: it decides per item. */
+function eqIsGrey(c) {
+  if (c == null || c === '') return true;
+  if (typeof c !== 'string') return false;
+  let r, g, b;
+  const hex = c.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].replace(/./g, x => x + x) : hex[1];
+    [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  } else {
+    const m = c.match(/rgba?\(([^)]+)\)/i);
+    if (!m) return false;
+    [r, g, b] = m[1].split(',').map(x => parseFloat(x));
+  }
+  return Math.max(r, g, b) - Math.min(r, g, b) <= 24;
+}
+
+function eqSize(font, size) { return Object.assign({}, font || {}, { size }); }
+
+function eqTypeset(cfg, canvas) {
+  const T = eqTypeFor(canvas);
+  const o = cfg.options = cfg.options || {};
+  for (const sc of Object.values(o.scales || {})) {
+    if (!sc) continue;
+    sc.ticks = sc.ticks || {};
+    sc.ticks.font = eqSize(sc.ticks.font, T.tick);
+    if (eqIsGrey(sc.ticks.color)) sc.ticks.color = EQ_TXT_SECONDARY;
+    if (sc.title) {
+      sc.title.font = eqSize(sc.title.font, T.title);
+      if (eqIsGrey(sc.title.color)) sc.title.color = EQ_TXT_PRIMARY;
+    }
+  }
+  const pl = o.plugins = o.plugins || {};
+  pl.legend = pl.legend || {};
+  pl.legend.labels = pl.legend.labels || {};
+  pl.legend.labels.font = eqSize(pl.legend.labels.font, T.legend);
+  if (eqIsGrey(pl.legend.labels.color)) pl.legend.labels.color = EQ_TXT_PRIMARY;
+  pl.tooltip = pl.tooltip || {};
+  for (const k of ['titleFont', 'bodyFont', 'footerFont']) {
+    pl.tooltip[k] = eqSize(pl.tooltip[k], T.tooltip);
+  }
+  if (pl.title) {
+    pl.title.font = eqSize(pl.title.font, T.title);
+    if (eqIsGrey(pl.title.color)) pl.title.color = EQ_TXT_PRIMARY;
+  }
+  return cfg;
+}
+
+/** new Chart(), with the page's typography applied. */
+function eqChart(target, cfg) {
+  const canvas = target && (target.canvas || target);
+  return new Chart(target, eqTypeset(cfg, canvas));
 }
 
 /* Recency ramp for the two scatters.
@@ -822,7 +918,7 @@ const eqTentMarks = {
       ctx.strokeStyle = col; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.moveTo(x, ys.top); ctx.lineTo(x, ys.bottom); ctx.stroke();
       ctx.fillStyle = col;
-      ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.font = eqNoteFont(chart, 700);
       ctx.textAlign = 'center';
       ctx.fillText(label, x, ys.top - 2);
     };
@@ -837,7 +933,7 @@ const eqTentMarks = {
       const x = px(opts.ghost.short_sigma);
       if (x != null) {
         ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        ctx.font = "700 9px 'Segoe UI', system-ui, sans-serif";
+        ctx.font = eqNoteFont(chart, 700);
         ctx.textAlign = 'center';
         ctx.fillText('usual', x, ys.bottom + 11);
       }
@@ -868,7 +964,7 @@ const eqSpotMarks = {
       ctx.beginPath(); ctx.moveTo(x, ys.top); ctx.lineTo(x, ys.bottom); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = col;
-      ctx.font = "600 9px 'Segoe UI', system-ui, sans-serif";
+      ctx.font = eqNoteFont(chart, 600);
       ctx.textAlign = 'center';
       ctx.fillText(label, x, ys.top - 2);
     };
@@ -901,7 +997,7 @@ const eqRefLines = {
     const xs = scales.x, ys = scales.y;
     if (!xs || !ys) return;
     ctx.save();
-    ctx.font = "600 9px 'Segoe UI', system-ui, sans-serif";
+    ctx.font = eqNoteFont(chart, 600);
     ctx.lineWidth = 1;
     opts.marks.forEach((m, i) => {
       const text = `${m.label} ${m.v.toFixed(2)}`;
@@ -1766,7 +1862,7 @@ document.addEventListener('alpine:init', () => {
      * lost, and nobody notices until the panels stop being comparable. */
     pctLineChart(el, labels, sets, opts = {}) {
       const self = this;
-      return new Chart(el.getContext('2d'), {
+      return eqChart(el.getContext('2d'), {
         type: 'line',
         data: { labels, datasets: sets.map(s => ({
           label: s.label, data: s.data,
@@ -1924,7 +2020,7 @@ document.addEventListener('alpine:init', () => {
         const pts = this.gscat.points.filter(p => p.x != null && p.y != null);
         if (!pts.length) return;
         const self = this;
-        EQ_CHARTS.gscat = new Chart(el.getContext('2d'), {
+        EQ_CHARTS.gscat = eqChart(el.getContext('2d'), {
           type: 'scatter',
           data: { datasets: [{
             data: pts.map(p => ({ x: p.x, y: p.y })), parsing: false,
@@ -2414,7 +2510,7 @@ document.addEventListener('alpine:init', () => {
         const dp = (item.chart.tooltip && item.chart.tooltip.getActiveElements()) || [];
         return dp.length ? dp[dp.length - 1].index : -1;
       };
-      EQ_CHARTS.scatter = new Chart(el, {
+      EQ_CHARTS.scatter = eqChart(el, {
         type: 'scatter',
         data: {
           datasets: [{
@@ -2546,7 +2642,7 @@ document.addEventListener('alpine:init', () => {
 
       const units = (this.us.metric && eqDispUnits(this.us.metric)) || this.xUnits();
       const self = this;
-      EQ_CHARTS.hist = new Chart(el, {
+      EQ_CHARTS.hist = eqChart(el, {
         type: 'bar',
         data: {
           labels: bins.map(b => self.fmtShort((b.lo + b.hi) / 2, units)),
@@ -3621,7 +3717,7 @@ document.addEventListener('alpine:init', () => {
           plugins: candle ? [eqCandles] : [],
         };
 
-        const chart = new Chart(el.getContext('2d'), cfg);
+        const chart = eqChart(el.getContext('2d'), cfg);
         // Slot-aligned, so the plugin's index matches the x scale's. Empty
         // slots are null and simply not drawn.
         if (candle) chart.$candles = meta[0] ? meta[0].byIndex : [];
@@ -4047,7 +4143,7 @@ document.addEventListener('alpine:init', () => {
       const units = this.cbUnits(kind);
       const skewish = units !== 'vol_decimal';
       const todayAt = i => at(j.today, xs[i], null);
-      EQ_CHARTS[key] = new Chart(el.getContext('2d'), {
+      EQ_CHARTS[key] = eqChart(el.getContext('2d'), {
         type: 'line',
         data: { labels: xs.map(x => String(x)), datasets },
         plugins: skewish ? [eqCurveZero] : [],
@@ -4291,7 +4387,7 @@ document.addEventListener('alpine:init', () => {
         tension: 0, fill: false,
       });
 
-      EQ_CHARTS.tent = new Chart(el.getContext('2d'), {
+      EQ_CHARTS.tent = eqChart(el.getContext('2d'), {
         type: 'line',
         data: { datasets },
         options: {
@@ -4447,7 +4543,7 @@ document.addEventListener('alpine:init', () => {
         .sort((a, b) => a.x - b.x);
 
       const self = this;
-      EQ_CHARTS.sticky = new Chart(el.getContext('2d'), {
+      EQ_CHARTS.sticky = eqChart(el.getContext('2d'), {
         type: 'line',
         data: {
           datasets: [
@@ -4845,7 +4941,7 @@ document.addEventListener('alpine:init', () => {
       }
 
       const fitOffset = (cfg.fit && cfg.fit.length === 2) ? 1 : 0;
-      EQ_CHARTS[cfg.key] = new Chart(el.getContext('2d'), {
+      EQ_CHARTS[cfg.key] = eqChart(el.getContext('2d'), {
         type: 'scatter',
         data: { datasets },
         options: {
@@ -5263,7 +5359,7 @@ document.addEventListener('alpine:init', () => {
 
     paintOiProfile(el, j) {
       const rows = j.strikes || [];
-      EQ_CHARTS.oi = new Chart(el.getContext('2d'), {
+      EQ_CHARTS.oi = eqChart(el.getContext('2d'), {
         type: 'bar',
         data: {
           labels: rows.map(r => Number(r.strike).toFixed(2)),
@@ -5284,7 +5380,7 @@ document.addEventListener('alpine:init', () => {
       // colour. Blue for a build, pink for an unwind — the page's directions.
       const vals = rows.map(r => r.doi);
       const self = this;
-      EQ_CHARTS.oi = new Chart(el.getContext('2d'), {
+      EQ_CHARTS.oi = eqChart(el.getContext('2d'), {
         type: 'bar',
         data: {
           labels: rows.map(r => Number(r.strike).toFixed(2)),
@@ -5319,7 +5415,7 @@ document.addEventListener('alpine:init', () => {
         }
       }
       const self = this;
-      EQ_CHARTS.oi = new Chart(el.getContext('2d'), {
+      EQ_CHARTS.oi = eqChart(el.getContext('2d'), {
         type: 'scatter',
         data: {
           datasets: [

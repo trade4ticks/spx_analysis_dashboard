@@ -198,11 +198,11 @@ def render(template: str, head: str, ctx: dict | None = None) -> str:
     return re.sub(r"<script src=[^>]*?/static/js/([a-z_]+\.js)[^>]*></script>", inline, html)
 
 
-def drive(browser, html, name):
+def drive(browser, html, name, size="1600,1400"):
     tmp = ROOT / "scripts" / f"_help_{name}.html"
     tmp.write_text(html, encoding="utf-8")
     try:
-        p = subprocess.run([browser, "--headless=new", "--disable-gpu", "--window-size=1600,1400",
+        p = subprocess.run([browser, "--headless=new", "--disable-gpu", f"--window-size={size}",
                             "--dump-dom", "--virtual-time-budget=90000", tmp.as_uri()],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     finally:

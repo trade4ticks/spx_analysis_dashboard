@@ -45,7 +45,13 @@ spec.loader.exec_module(hn)
 DRIVER = r"""
 <script>
 (function () {
-  if (!sessionStorage.getItem('eqlay.step')) localStorage.removeItem('eqiv.layout.v1');
+  if (!sessionStorage.getItem('eqlay.step')) {
+    if (NARROW) localStorage.removeItem('eqiv.layout.v1');
+    // A layout saved before the top-row change: its universe entry must be
+    // dropped once (the new default shows), and every other row's kept.
+    else localStorage.setItem('eqiv.layout.v1', JSON.stringify({ universe: { h: 509, cols: [1, 1] },
+                                                                  path: { h: 450 } }));
+  }
   window.fetch = async (url) => {
     const u = String(url);
     const ok = b => ({ ok: true, status: 200, headers: { get: () => 'application/json' },
@@ -53,6 +59,20 @@ DRIVER = r"""
     if (u.includes('/equity-iv/catalog')) return ok(PAY.catalog);
     if (u.includes('/equity-iv/structures')) return ok(PAY.structures);
     if (u.includes('/equity-iv/calendar')) return ok({ dates: [{ date: '2026-12-29', snapshots: ['1545'] }] });
+    if (u.includes('/equity-iv/cross-section')) {
+      const q = new URL(u, 'http://x').searchParams;
+      const meta = cc => PAY.catalog.metrics.find(m => m.column_name === cc) || { column_name: cc, units: 'ratio' };
+      const pts = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF'].map((t, i) => ({ ticker: t, x: i / 3 - 1, y: (i % 3) / 2 - 0.5,
+        spot: 100 + i, size: 10, extrap_rate: 0.05, x_extrap: false, y_extrap: false, source: 'live' }));
+      return ok({ date: '2026-12-29', snapshot: '1545', x: meta(q.get('x')), y: meta(q.get('y')),
+                  size: null, color: null, points: pts, n_points: pts.length });
+    }
+    if (u.includes('/equity-iv/ticker-header')) {
+      return ok({ ticker: 'AAA', date: '2026-12-29', snapshot: '1545', spot: 123.45, atm_iv: 0.3123, rv: 0.2345,
+                  term_ratio: 0.93, px_vs_50dma: 0.021, spotvol_beta: -1.23, spotvol_r2: 0.41,
+                  days_to_earnings: 12, extrap_rate: 0.04, median_n_strikes_clean: 18,
+                  captured_at: '2026-12-29T15:45:12', source: 'live', resolved: {} });
+    }
     if (u.includes('/equity-iv/surface-grid')) {
       const dtes = [1,2,3,5,7,10,14,21,30,45,60,90,120,180,270,365,540];
       const deltas = [5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95];
@@ -102,11 +122,84 @@ DRIVER = r"""
     // ── defaults ────────────────────────────────────────────────────────
     const hist = cells(row('history')).map(H);
     eq('the History row\'s panels share one height', new Set(hist).size, 1);
-    for (const id of ['bands', 'surface', 'path']) {
+    for (const id of ['bands', 'surface']) {
       eq(`${id}: default height is the History row's`, cells(row(id)).map(H).every(h => near(h, hist[0])), true);
     }
     eq('the shared default is one variable', getComputedStyle(document.documentElement).getPropertyValue('--eq-row-h').trim(), '407px');
-    eq('universe row keeps its own default', near(H(cells(row('universe'))[0]), 509), true);
+
+    // ── the saved layout from before the top-row change ─────────────────
+    eq('migration: the stale universe size is dropped', !!(store() && store().universe), false);
+    eq('migration: other rows\' saved sizes are kept', store() && store().path && store().path.h, 450);
+    eq('migration: path still shows its saved height', cells(row('path')).map(H).every(h => near(h, 450)), true);
+    eq('migration: stamped once', store() && store()._v, 2);
+
+    // ── the top row: 2 x 3 beside a wider, taller cross-section ─────────
+    const uni0 = row('universe'), quad = uni0.querySelector('.eq-quad');
+    eq('universe: default 765px tall', near(H(cells(uni0)[0]), 765), true);
+    eq('universe: cross-section two thirds, panels one third', near(W(cells(uni0)[0]) / W(quad), 2, 0.05), true);
+    const minis = [...quad.children].filter(x => x.classList.contains('eq-section'));
+    const qr = quad.getBoundingClientRect();
+    const pos = minis.map(m => { const r = m.getBoundingClientRect();
+      return [Math.round((r.top - qr.top) / (qr.height / 3)), Math.round((r.left - qr.left) / (qr.width / 2))]; });
+    eq('universe: six panels, two across, three down, in reading order',
+       pos, [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]]);
+    eq('universe: each panel about its old size (~250 x 250)',
+       minis.every(m => Math.abs(W(m) - 249) <= 12 && Math.abs(H(m) - 250) <= 12), true);
+    const sc = document.getElementById('eq-scatter');
+    eq('cross-section: plot area closer to square than before (aspect < 1.9)',
+       sc && W(sc) / H(sc) < 1.9 && H(sc) > 400, true);
+
+    // ── chart typography ────────────────────────────────────────────────
+    const so = EQ_CHARTS.scatter && EQ_CHARTS.scatter.options;
+    eq('scatter drawn', !!so, true);
+    if (so) {
+      eq('regular chart: ticks 12 #B5B5B5', [so.scales.x.ticks.font.size, so.scales.x.ticks.color], [12, '#B5B5B5']);
+      eq('regular chart: axis title 13 #C5C5C5', [so.scales.x.title.font.size, so.scales.x.title.color], [13, '#C5C5C5']);
+      eq('regular chart: tooltip 13', [so.plugins.tooltip.titleFont.size, so.plugins.tooltip.bodyFont.size], [13, 13]);
+      eq('regular chart: legend 12', so.plugins.legend.labels.font.size, 12);
+      eq('regular chart: plugin labels 12px', eqNoteFont(EQ_CHARTS.scatter, 600), "600 12px 'Segoe UI', system-ui, sans-serif");
+    }
+    const go = EQ_CHARTS.gscat && EQ_CHARTS.gscat.options;
+    eq('mini chart drawn', !!go, true);
+    if (go) {
+      eq('mini chart: ticks 11', go.scales.x.ticks.font.size, 11);
+      eq('mini chart: tooltip 12', go.plugins.tooltip.bodyFont.size, 12);
+      eq('mini chart: legend 11', go.plugins.legend.labels.font.size, 11);
+      eq('mini chart: plugin labels 11px', eqNoteFont(EQ_CHARTS.gscat, 700), "700 11px 'Segoe UI', system-ui, sans-serif");
+    }
+    eq('a semantic colour is not recoloured', eqIsGrey('#e84393') || eqIsGrey('#3498db') || eqIsGrey('rgb(52,152,219)'), false);
+    eq('greys are', ['#777', '#8a8a8a', 'rgba(200,200,200,.5)', undefined].every(eqIsGrey), true);
+    eq('every chart is built through eqChart', Object.values(EQ_CHARTS).filter(Boolean).every(ch =>
+       Object.values(ch.options.scales || {}).every(x => [11, 12].includes(x.ticks.font.size))), true);
+
+    // ── the cross-section footer, ramp, presets, labels ─────────────────
+    const stat = [...document.querySelectorAll('.eq-section .panel-stats .ps')];
+    eq('footer: four boxes', stat.length, 4);
+    eq('footer: labels 12px #B5B5B5', stat.every(p => { const l = getComputedStyle(p.querySelector('.ps-lbl'));
+      return l.fontSize === '12px' && l.color === 'rgb(181, 181, 181)'; }), true);
+    eq('footer: values 13px', stat.every(p => getComputedStyle(p.querySelector('.ps-val')).fontSize === '13px'), true);
+    eq('footer: semantic colours kept', [getComputedStyle(stat[0].querySelector('.ps-val')).color,
+       getComputedStyle(stat[2].querySelector('.ps-val')).color !== 'rgb(213, 213, 213)'], ['rgb(52, 152, 219)', true]);
+    eq('footer: nothing clipped', stat.every(p => p.scrollWidth <= p.clientWidth + 1), true);
+    const pr = document.querySelector('.eq-preset:not(.on)');
+    eq('inactive presets 12px #C5C5C5', pr && [getComputedStyle(pr).fontSize, getComputedStyle(pr).color], ['12px', 'rgb(197, 197, 197)']);
+    eq('control labels 12px #B5B5B5', [...document.querySelectorAll('.eq-lbl')].every(l =>
+       getComputedStyle(l).fontSize === '12px' && getComputedStyle(l).color === 'rgb(181, 181, 181)'), true);
+
+    // ── the ticker bar ──────────────────────────────────────────────────
+    const tbar = document.querySelector('.eq-thdr');
+    eq('ticker bar drawn', !!tbar, true);
+    if (tbar) {
+      eq('ticker bar: labels 12px #B5B5B5', [...tbar.querySelectorAll('.eq-thdr-lbl, .eq-state > span')].every(l =>
+         getComputedStyle(l).fontSize === '12px' && getComputedStyle(l).color === 'rgb(181, 181, 181)'), true);
+      eq('ticker bar: values at least 13px', [...tbar.querySelectorAll('.eq-thdr-val, .eq-state > b')].every(v =>
+         parseFloat(getComputedStyle(v).fontSize) >= 13), true);
+      eq('ticker bar: neutral values #D5D5D5', [...tbar.querySelectorAll('.eq-thdr-val, .eq-state:not(.up):not(.down) > b')]
+         .every(v => getComputedStyle(v).color === 'rgb(213, 213, 213)'), true);
+      eq('ticker bar: ticker still emphasised', getComputedStyle(tbar.querySelector('.eq-thdr-tkr')).fontSize, '17px');
+      eq('ticker bar: wraps, nothing past its edge', [...tbar.children].every(ch =>
+         ch.getBoundingClientRect().right <= tbar.getBoundingClientRect().right + 1), true);
+    }
     eq('every row has a height handle and a handle between each pair of panels',
        ['universe', ...ids].map(id => [row(id).querySelectorAll(':scope > .eq-rz-row').length,
                                        row(id).querySelectorAll(':scope > .eq-rz-col').length]),
@@ -236,14 +329,43 @@ DRIVER = r"""
     }
     const bw = cells(row('bands')).map(W);
     eq('reset: bands back to equal thirds', Math.max(...bw) - Math.min(...bw) <= 2, true);
-    eq('reset: universe back to halves', Math.abs(W(cells(row('universe'))[0]) - W(cells(row('universe'))[1])) <= 2, true);
+    eq('reset: universe back to two thirds / one third',
+       Math.abs(W(cells(row('universe'))[0]) / W(cells(row('universe'))[1]) - 2) < 0.05
+       && near(H(cells(row('universe'))[0]), 765), true);
+    eq('reset: path back to the shared default', cells(row('path')).map(H).every(h => near(h, exp.hist)), true);
+    for (let k = __errs.length - 1; k >= 0; k--) if (KNOWN.test(__errs[k])) __errs.splice(k, 1);
+    report();
+  }
+
+  async function narrow() {
+    await boot();
+    const doc = document.scrollingElement;
+    eq('narrow: no sideways page scroll', doc.scrollWidth <= window.innerWidth + 1, true);
+    const uni = row('universe');
+    eq('narrow: the top row stacks', eqRzColCount(uni), 1);
+    // A row stacked (or wrapped to fewer columns than panels) hides its
+    // width handles; a row still side by side keeps them.
+    eq('narrow: width handles only where panels sit side by side',
+       [...document.querySelectorAll('.eq-rz')].every(r => {
+         const hs = [...r.querySelectorAll(':scope > .eq-rz-col')];
+         const side = eqRzColCount(r) === cells(r).length;
+         return hs.every(h => (h.style.display === 'none') === !side);
+       }), true);
+    eq('narrow: some rows did stack', ['universe', 'history', 'bands'].every(id => eqRzColCount(row(id)) < cells(row(id)).length), true);
+    eq('narrow: the scatter keeps the old stacked height', near(H(cells(uni)[0]), 509), true);
+    const th = document.querySelector('.eq-thdr');
+    eq('narrow: the ticker bar wraps rather than shrinking', th && th.getBoundingClientRect().height > 40
+       && getComputedStyle(th.querySelector('.eq-thdr-lbl')).fontSize === '12px', true);
+    eq('narrow: panels sit inside the page', [...document.querySelectorAll('.eq-section')].every(s =>
+       s.getBoundingClientRect().right <= window.innerWidth + 1), true);
     for (let k = __errs.length - 1; k >= 0; k--) if (KNOWN.test(__errs[k])) __errs.splice(k, 1);
     report();
   }
 
   document.addEventListener('alpine:initialized', () => setTimeout(async () => {
     try {
-      if (sessionStorage.getItem('eqlay.step') === '2') await pass2();
+      if (NARROW) await narrow();
+      else if (sessionStorage.getItem('eqlay.step') === '2') await pass2();
       else await pass1();
     } catch (e) { out.push(`FAIL|driver threw|${String(e && e.stack).replace(/\n/g, " ")}|nothing`); report(); }
   }, 50));
@@ -259,10 +381,16 @@ def main() -> int:
         print("SKIPPED: check_eq_layout_ui -- no Edge/Chromium on this host")
         return EXIT_SKIPPED
     pay = hn.eqp.payloads()
-    html = hn.render("equity_iv.html", hn.COMMON + f"<script>const PAY = {json.dumps(pay)};</script>" + DRIVER)
-    n, f = hn.drive(browser, html, "equity_layout")
-    print(f"equity IV layout UI: {n} assertions, failures: {f}")
-    return 1 if f else 0
+    total = fails = 0
+    for narrow, size in ((False, "1600,1400"), (True, "1000,1200")):
+        html = hn.render("equity_iv.html", hn.COMMON
+                         + f"<script>const PAY = {json.dumps(pay)}; const NARROW = {str(narrow).lower()};</script>"
+                         + DRIVER)
+        n, f = hn.drive(browser, html, "equity_layout_narrow" if narrow else "equity_layout", size)
+        total += n
+        fails += f
+    print(f"equity IV layout UI: {total} assertions, failures: {fails}")
+    return 1 if fails else 0
 
 
 if __name__ == "__main__":

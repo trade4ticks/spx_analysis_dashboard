@@ -1705,7 +1705,13 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
   the universe and history rows, `EQ_RZ_MIN_W`).
 - **Shared default height** `--eq-row-h: 407px` for the History row and the
   three below it (the History row's own height before this, measured in
-  Edge); the universe row keeps `--eq-row1-h: 509px`. Visuals in rows are
+  Edge). The universe row is `--eq-row1-h: 765px`, cross-section | six panels
+  at 2fr | 1fr, the six panels 2 across × 3 down (each ~250 × 250 at 1600px,
+  their old size); stacked (≤1100px) the scatter keeps 509px
+  (`--eq-row1-h-stacked`). **Saved layouts carry `_v`** (`EQ_RZ_VERSION`, 2):
+  a store older than that has its `universe` entry dropped ONCE on load and
+  every other row kept — bump the version (and say which rows) whenever a
+  row's default changes in a way an old saved size would hide. Visuals in rows are
   `flex:1 1 0` so a row can shrink below the visual's natural size; History's
   sub-panes keep 130px; the surface grid scrolls inside its panel.
 - **Saved** in localStorage `eqiv.layout.v1` (`{row: {h, cols}}`), only by a
@@ -1718,6 +1724,15 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
 - **Surface grid**: 13px cells and headers (headers weight 500), rows ≥ 24px,
   right-aligned tabular numerals, header row and tenor column sticky, scroll
   inside the panel.
+- **Chart typography is one scale** (`EQ_TYPE` 12 ticks / 13 axis titles / 12
+  legends / 13 tooltips / 12 annotations; `EQ_TYPE_MINI` 11/11/11/12/11 for
+  anything inside `.eq-quad`). Every chart is built through **`eqChart()`**,
+  never `new Chart()` directly: `eqTypeset` sets the sizes and recolours only
+  GREY text (`eqIsGrey`; primary `#C5C5C5`, secondary `#B5B5B5`), so semantic
+  pink / blue survive. Text a plugin draws itself uses `eqNoteFont(chart, w)`.
+  Ticker bar, cross-section footer boxes, presets, `.eq-lbl`, the colour ramp
+  and the rails are 12px labels (`#B5B5B5`) / 13px values (`#D5D5D5`), semantic
+  colours kept.
 - **Headers**: `.eq-section-sub`, `.eq-lbl` in panels, the "?" and full-screen
   icons `#B5B5B5` 12px; inactive `.seg-btn` / `.p-seg` in panels `#C5C5C5`
   12px; active stays theme blue; disabled stays dim. Titles unchanged.
