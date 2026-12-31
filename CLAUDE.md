@@ -1721,7 +1721,11 @@ failure; the stale / missing stored z it found are all legacy IV metrics);
   panel's OWN visual (`flex: 0 0 <h>px`) while its note is open, so the
   panel lengthens instead of the chart shrinking; `releaseNeighbours` undoes
   both.
-- **Surface grid**: 13px cells and headers (headers weight 500), rows ≥ 24px,
+- **Pane-specific exceptions to the chart type scale** (2026-12-30, the user's
+  call): the Term panel (all three views) and Sticky-strike draw NO axis
+  titles — buttons and tick units carry the meaning, and the room goes to the
+  plot. The skew curve keeps both titles.
+- **Surface grid**: 12px cells and headers (headers weight 500), rows ≥ 22px,
   right-aligned tabular numerals, header row and tenor column sticky, scroll
   inside the panel.
 - **Chart typography is one scale** (`EQ_TYPE` 12 ticks / 13 axis titles / 12

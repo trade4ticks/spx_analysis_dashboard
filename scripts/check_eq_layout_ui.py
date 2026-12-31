@@ -229,11 +229,13 @@ DRIVER = r"""
     const g = document.querySelector('.eq-grid');
     eq('grid: 17 rows x 19 cells', g ? [g.tBodies[0].rows.length, g.tBodies[0].rows[0].cells.length - 1] : null, [17, 19]);
     const td = g.querySelector('tbody td'), th = g.querySelector('thead th:not(.eq-grid-corner)'), rh = g.querySelector('.eq-grid-row');
-    eq('grid cell 13px, right, tabular', [getComputedStyle(td).fontSize, getComputedStyle(td).textAlign,
-                                          getComputedStyle(td).fontVariantNumeric], ['13px', 'right', 'tabular-nums']);
-    eq('delta header 13px medium', [getComputedStyle(th).fontSize, getComputedStyle(th).fontWeight], ['13px', '500']);
-    eq('tenor header 13px medium', [getComputedStyle(rh).fontSize, getComputedStyle(rh).fontWeight], ['13px', '500']);
-    eq('rows at least 24px', [...g.tBodies[0].rows].every(r => r.getBoundingClientRect().height >= 24), true);
+    eq('grid cell 12px, right, tabular', [getComputedStyle(td).fontSize, getComputedStyle(td).textAlign,
+                                          getComputedStyle(td).fontVariantNumeric], ['12px', 'right', 'tabular-nums']);
+    eq('delta header 12px medium', [getComputedStyle(th).fontSize, getComputedStyle(th).fontWeight], ['12px', '500']);
+    eq('tenor header 12px medium', [getComputedStyle(rh).fontSize, getComputedStyle(rh).fontWeight], ['12px', '500']);
+    eq('header contrast kept', getComputedStyle(th).color, 'rgb(181, 181, 181)');
+    eq('rows at least 22px, and no taller than needed', [...g.tBodies[0].rows].every(r => {
+       const h = r.getBoundingClientRect().height; return h >= 22 && h < 24; }), true);
     eq('no cell text clipped', [...g.querySelectorAll('tbody td')].every(t => t.scrollWidth <= t.clientWidth + 1), true);
     eq('two decimals kept', /^[+-]?\d+\.\d\d$/.test(g.querySelector('tbody td').textContent.trim()), true);
     const wrap = g.closest('.eq-gridwrap'), gsec = g.closest('.eq-section');

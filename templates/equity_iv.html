@@ -395,14 +395,14 @@
     /* Surface grid. A table rather than a canvas: the cells carry text and
        tooltips, it reflows without a redraw, and the extrapolation mark is
        the same .eq-fab used everywhere else on the page. */
-    /* 13px data and headers at every size: when 19 columns do not fit, the
+    /* 12px data and headers at every size: when 19 columns do not fit, the
        grid scrolls inside its panel (headers and tenors stay pinned) rather
        than the numbers shrinking. Right-aligned tabular numerals so signs,
        points and decimals line up down a column. */
     .eq-gridwrap { overflow:auto; padding:6px 10px 4px; }
-    .eq-grid { border-collapse:separate; border-spacing:1px; font-size:13px; width:100%; }
+    .eq-grid { border-collapse:separate; border-spacing:1px; font-size:12px; width:100%; }
     .eq-grid th {
-      color:#B5B5B5; font-weight:500; font-size:13px; padding:3px 6px;
+      color:#B5B5B5; font-weight:500; font-size:12px; padding:3px 6px;
       text-align:right; white-space:nowrap; background:var(--surface);
       font-variant-numeric:tabular-nums;
     }
@@ -410,10 +410,10 @@
     .eq-grid-corner { text-align:left !important; left:0; z-index:3 !important; }
     .eq-grid-row { text-align:right !important; padding-right:8px !important;
                    position:sticky; left:0; z-index:1; }
-    .eq-grid tbody tr { height:24px; }
+    .eq-grid tbody tr { height:22px; }
     .eq-grid td {
-      text-align:right; padding:2px 6px; min-width:48px; height:24px; border-radius:2px;
-      font-size:13px; white-space:nowrap;
+      text-align:right; padding:2px 6px; min-width:46px; height:22px; border-radius:2px;
+      font-size:12px; white-space:nowrap;
       font-variant-numeric:tabular-nums; color:var(--text); cursor:default;
     }
     /* The grid's fabricated mark is a ring, not the asterisk used in the

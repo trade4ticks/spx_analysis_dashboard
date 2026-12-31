@@ -4152,14 +4152,18 @@ document.addEventListener('alpine:init', () => {
           layout: { padding: { right: 10 } },
           interaction: { mode: 'index', intersect: false },
           scales: {
-            x: { title: { display: true, text: self.cbXLabel(kind),
+            // The Term panel (kind term / skew_term) draws no axis titles:
+            // its measure buttons and the tick units already say what the
+            // axes are, and the room goes to the plot. The skew curve keeps
+            // both.
+            x: { title: { display: kind === 'skew', text: self.cbXLabel(kind),
                           color: '#8a8a8a', font: { size: 10 } },
                  ticks: { maxTicksLimit: 10, maxRotation: 0 },
                  grid: { display: false } },
             y: { ticks: { callback: v => self.fmtShort(v, units) },
                  // A skew is read against zero, so zero is always on the axis.
                  beginAtZero: skewish,
-                 title: { display: true, text: self.cbYLabel(kind),
+                 title: { display: kind === 'skew', text: self.cbYLabel(kind),
                           color: '#8a8a8a', font: { size: 10 } },
                  grid: { color: 'rgba(255,255,255,0.05)' } },
           },
@@ -4574,7 +4578,9 @@ document.addEventListener('alpine:init', () => {
           interaction: { mode: 'nearest', axis: 'x', intersect: false },
           scales: {
             x: { type: 'linear',
-                 title: { display: true, text: 'strike', color: '#8a8a8a',
+                 // No axis title: the tick values are strikes, and the
+                 // height goes to the plot.
+                 title: { display: false, text: 'strike', color: '#8a8a8a',
                           font: { size: 10 } },
                  ticks: { maxTicksLimit: 9, maxRotation: 0,
                           callback: v => Number(v).toFixed(0) },

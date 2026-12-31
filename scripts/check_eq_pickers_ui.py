@@ -94,6 +94,14 @@ DRIVER = r"""
       return ok({ date: '2026-12-29', snapshot: '1555', x: meta(q.get('x')), y: meta(q.get('y')),
                   size: null, color: null, points: PTS, n_points: PTS.length });
     }
+    if (u.includes('/equity-iv/sticky-strike')) {
+      const ks = [80, 85, 90, 95, 100, 105, 110, 115, 120];
+      const smile = (k, s) => ({ strike: k, iv: 0.3 + Math.abs(k - 100) * 0.002 + s });
+      return ok({ ticker: 'AAA', date: '2026-12-29', prev_date: '2026-12-26', dte: 30, spot_return: 0.012,
+                  today: ks.map(k => smile(k, 0)), prev: ks.map(k => smile(k, 0.01)),
+                  shifted: ks.map(k => smile(k + 1, 0.01)),
+                  residual: ks.map(k => ({ strike: k, v: (k - 100) * 0.0004 })), n_out_of_domain: 0 });
+    }
     if (u.includes('/equity-iv/curve-band')) {
       const q = new URL(u, 'http://x').searchParams;
       const kind = q.get('kind'), meas = q.get('measure') || (kind === 'skew_term' ? 'raw' : 'iv');
@@ -186,12 +194,31 @@ DRIVER = r"""
       const ch = EQ_CHARTS[key];
       eq(`${key} ${measure}: drawn`, !!ch, true);
       if (!ch) return;
-      eq(`${key} ${measure}: y axis names the measure`, ch.options.scales.y.title.text, ytitle);
+      // The skew curve names its axes; the Term panel does not (its
+      // buttons and tick units say it), so its plot gets the room.
+      const titled = key === 'cb-skew';
+      eq(`${key} ${measure}: y axis title ${titled ? 'names the measure' : 'removed'}`,
+         [ch.options.scales.y.title.display, titled ? ch.options.scales.y.title.text : null],
+         [titled, titled ? ytitle : null]);
+      eq(`${key} ${measure}: x axis title ${titled ? 'kept' : 'removed'}`, ch.options.scales.x.title.display, titled);
+      eq(`${key} ${measure}: ticks and units still drawn`, ch.options.scales.y.ticks.display !== false
+         && ch.scales.y.ticks.length > 0 && ch.options.scales.x.ticks.display !== false, true);
       eq(`${key} ${measure}: zero reference line`, (ch.config.plugins || []).some(p => p.id === 'eqCurveZero'), zero);
       eq(`${key} ${measure}: zero on the axis`, !zero || (ch.scales.y.min <= 0 && ch.scales.y.max >= 0), true);
       eq(`${key} ${measure}: chart text 12 / 13 / 13`, [ch.options.scales.y.ticks.font.size,
          ch.options.scales.y.title.font.size, ch.options.plugins.tooltip.bodyFont.size,
          ch.options.plugins.legend.labels.font.size], [12, 13, 13, 12]);
+      if (!titled) {
+        // The freed room is the plot's: put the titles back for a moment and
+        // the plot must get smaller in both directions.
+        const pw = ch.chartArea.right - ch.chartArea.left, ph = ch.chartArea.bottom - ch.chartArea.top;
+        ch.options.scales.x.title.display = true; ch.options.scales.y.title.display = true;
+        ch.update('none');
+        const tw = ch.chartArea.right - ch.chartArea.left, tH = ch.chartArea.bottom - ch.chartArea.top;
+        ch.options.scales.x.title.display = false; ch.options.scales.y.title.display = false;
+        ch.update('none');
+        eq(`${key} ${measure}: plot reclaims the title space`, pw > tw + 8 && ph > tH + 8, true);
+      }
     };
     await curve('setCbMeasure', 'raw', 'cb-skew', 'raw', 'raw skew · node iv − forward atm iv, vol pts', true);
     await curve('setCbMeasure', 'rel', 'cb-skew', 'rel', 'relative skew · node iv / forward atm iv − 1, %', true);
@@ -199,6 +226,18 @@ DRIVER = r"""
     await curve('setTermView', 'rel', 'cb-skew_term', 'rel', 'relative skew · node iv / forward atm iv − 1, %', true);
     await curve('setTermView', 'raw', 'cb-skew_term', 'raw', 'raw skew · node iv − forward atm iv, vol pts', true);
     await curve('setTermView', 'term', 'cb-term', 'iv', 'iv, %', false);
+    const st = EQ_CHARTS.sticky;
+    if (st) {
+      eq('sticky: x axis title removed', st.options.scales.x.title.display, false);
+      const ph = st.chartArea.bottom - st.chartArea.top;
+      st.options.scales.x.title.display = true; st.update('none');
+      const tH = st.chartArea.bottom - st.chartArea.top;
+      st.options.scales.x.title.display = false; st.update('none');
+      eq('sticky: the plot reclaims the title height', ph > tH + 8, true);
+      eq('sticky: strike ticks still drawn', st.scales.x.ticks.length > 0, true);
+    } else {
+      eq('sticky chart drawn', false, true);
+    }
     const btns = [...document.querySelectorAll('.seg-btn')].map(b => b.textContent.trim());
     eq('curve selector buttons present, lower case',
        ['iv', 'raw skew', 'relative skew'].every(t => btns.includes(t)), true);
